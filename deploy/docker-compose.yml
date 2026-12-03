@@ -21,7 +21,7 @@ services:
       retries: 30
 
   server:
-    image: ${HUSH_IMAGE:-ghcr.io/tanglemesh/hide-n-seek}:${HUSH_VERSION:-latest}
+    image: ${HUSH_IMAGE:-ghcr.io/jeremiaseh/hide-n-seek}:${HUSH_VERSION:-latest}
     restart: unless-stopped
     init: true
     environment:
