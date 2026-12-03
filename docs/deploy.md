@@ -7,7 +7,7 @@ HUSH deploys the same way as castle-defense: GitHub releases go to the Mac mini 
    │
    ▼
  GitHub Actions (.github/workflows/release.yml)
-   tests → image for arm64 + amd64 → ghcr.io/tanglemesh/hide-n-seek:vX.Y.Z
+   tests → image for arm64 + amd64 → ghcr.io/jeremiaseh/hide-n-seek:vX.Y.Z
    │
    ▼
  Mac mini, every 5 min: systemd timer hush-update → deploy/update.sh
@@ -25,7 +25,7 @@ HUSH deploys the same way as castle-defense: GitHub releases go to the Mac mini 
 |---|---|---|
 | Compose project | `castle-defense-live` | `hush-live` |
 | Local port | 8080 | **8081** |
-| Image | `ghcr.io/tanglemesh/castle-defense` | `ghcr.io/tanglemesh/hide-n-seek` |
+| Image | `ghcr.io/jeremiaseh/castle-defense` | `ghcr.io/jeremiaseh/hide-n-seek` |
 | Database | `bastion_clash` | `hush` (in its own Mongo container) |
 | Update timer | `castle-defense-update.timer` | `hush-update.timer` |
 | Version setting in `.env` | `CASTLE_VERSION` | `HUSH_VERSION` |
@@ -59,7 +59,7 @@ The workflow runs the tests and builds the image. This takes about 5–10 minute
 Docker and the compose plugin are already there for castle-defense.
 
 ```bash
-git clone https://github.com/tangleMesh/hide-n-seek.git ~/hide-n-seek
+git clone https://github.com/JeremiasEh/hide-n-seek.git ~/hide-n-seek
 cd ~/hide-n-seek
 ./deploy/install.sh          # first run: creates deploy/.env and stops
 nano deploy/.env             # ADMIN_USERS, S3_BUCKET, AWS_* (you can copy the values from ~/castle-defense/deploy/.env)

@@ -71,7 +71,7 @@ To keep lobbies full at every rating, the server runs **personas**. These are AI
 
 ## Deployment
 
-Releases deploy themselves. Publishing a GitHub release builds `ghcr.io/tanglemesh/hide-n-seek:<tag>`, and the Mac mini's updater installs it once no game is running. It runs as its own compose stack on port 8081, next to castle-defense. Setup, tunnel, backups and rollback are in **[docs/deploy.md](docs/deploy.md)**.
+Releases deploy themselves. Publishing a GitHub release builds `ghcr.io/jeremiaseh/hide-n-seek:<tag>`, and the Mac mini's updater installs it once no game is running. It runs as its own compose stack on port 8081, next to castle-defense. Setup, tunnel, backups and rollback are in **[docs/deploy.md](docs/deploy.md)**.
 
 ## Architecture
 
