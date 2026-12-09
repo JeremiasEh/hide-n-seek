@@ -88,6 +88,7 @@ kbd { background: #222837; border: 1px solid #333b4f; border-radius: 4px; paddin
 .effects { display: flex; gap: 6px; flex-wrap: wrap; font-size: 12px; min-height: 18px; }
 .effects span { background: rgba(0,0,0,.6); padding: 1px 7px; border-radius: 99px; }
 .effects span.warn { color: #ffb3b3; }
+.effects span.dim { opacity: .55; }
 .heart { font-size: 34px; color: #ff6b81; text-shadow: 0 0 12px rgba(255,80,110,.6); width: 44px; text-align: center; }
 .heart.off { visibility: hidden; }
 .hud-chat { position: absolute; left: 12px; bottom: 30px; display: grid; gap: 3px; font-size: 14px; max-width: 40vw; }

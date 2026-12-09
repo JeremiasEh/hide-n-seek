@@ -1,7 +1,7 @@
 // In-game client: input, client-side prediction + reconciliation, interpolation, HUD, sound cues.
-import { GameMap } from '/shared/map.js';
+import { GameMap, pickBarricadeTile, tileDist2 } from '/shared/map.js';
 import { stepMovement } from '/shared/physics.js';
-import { DT, ITEMS, QUICK_CHAT } from '/shared/constants.js';
+import { DT, ITEMS, QUICK_CHAT, BARRICADE, PLAYER_RADIUS } from '/shared/constants.js';
 import { Renderer } from './render.js';
 import { sfx } from './audio.js';
 import { avatarHTML } from './faces.js';
@@ -63,6 +63,7 @@ export class GameView {
         $('scoreboard').classList.remove('hidden');
       } else if (k === 'escape') this.toggleMenu();
       else if (k === 'e') this.useItem();
+      else if (k === 'q' && !e.repeat) this.buildBarricade();
       else if (k === 'i' && !e.repeat) this.toggleItemInfo();
       else if (/^[1-8]$/.test(k)) this.net.send({ t: 'chat', i: +k - 1 });
       this.keys.add(k);
@@ -124,6 +125,28 @@ export class GameView {
     sfx.use();
   }
 
+  canBarricade() {
+    const you = this.snap?.you;
+    return !!you && you.role === 'hider' && this.snap.phase === 'play' && !you.barricadeUp && you.barricadeCd <= 0 && you.stamina >= BARRICADE.cost;
+  }
+
+  // The tile a barricade would go on right now (same rule as the server, with the players this client can see).
+  barricadePreview() {
+    if (!this.canBarricade() || !this.pred) return null;
+    const w = this.renderer.toWorld(this.mouse.x, this.mouse.y);
+    const players = [this.pred, ...this.snap.players];
+    return pickBarricadeTile(this.map, this.pred, w.x, w.y, (tx, ty) =>
+      !players.some((q) => tileDist2(q.x, q.y, tx, ty) < (PLAYER_RADIUS + 0.02) ** 2) &&
+      !this.snap.pads.some((pad) => Math.floor(pad.x) === tx && Math.floor(pad.y) === ty));
+  }
+
+  buildBarricade() {
+    const spot = this.barricadePreview();
+    if (!spot) return;
+    this.net.send({ t: 'barricade', x: spot.tx + 0.5, y: spot.ty + 0.5 });
+    sfx.build();
+  }
+
   currentInput() {
     const k = this.keys;
     const dx = (k.has('d') || k.has('arrowright') ? 1 : 0) - (k.has('a') || k.has('arrowleft') ? 1 : 0);
@@ -157,10 +180,11 @@ export class GameView {
     this.prevSnap = this.snap;
     this.snap = snap;
     this.snapAt = performance.now();
+    this.map.setBarricades(snap.barricades);
     const you = snap.you;
     // reconcile prediction
     const before = this.pred ? { x: this.pred.x, y: this.pred.y } : null;
-    this.pred = { x: you.x, y: you.y, stamina: you.stamina, slowLeft: you.slowLeft, lastMode: you.mode, frozen: you.frozen };
+    this.pred = { x: you.x, y: you.y, stamina: you.stamina, slowLeft: you.slowLeft, boostLeft: you.boostLeft, lastMode: you.mode, frozen: you.frozen };
     this.pending = this.pending.filter((i) => i.seq > you.seq);
     for (const i of this.pending) stepMovement(this.map, this.pred, i, DT);
     if (before) {
@@ -228,7 +252,14 @@ export class GameView {
     if (you.softLeft > 0) eff.push(`🥿 ${Math.ceil(you.softLeft)}s`);
     if (you.calmLeft > 0) eff.push(`💤 ${Math.ceil(you.calmLeft)}s`);
     if (you.wideLeft > 0) eff.push(`🔦 ${Math.ceil(you.wideLeft)}s`);
+    if (you.boostLeft > 0) eff.push(`⚡ boost ${Math.ceil(you.boostLeft)}s`);
     if (you.slowLeft > 0) eff.push(`<span class="warn">slowed</span>`);
+    if (you.role === 'hider' && s.phase === 'play') {
+      if (you.barricadeUp) eff.push('🧱 standing');
+      else if (you.barricadeCd > 0) eff.push(`🧱 ${Math.ceil(you.barricadeCd)}s`);
+      else if (you.stamina < BARRICADE.cost) eff.push('<span class="dim">🧱 needs stamina</span>');
+      else eff.push('🧱 Q: barricade');
+    }
     if (you.stamina < 10 && this.keys.has('shift')) eff.push(`<span class="warn">too tired to sneak</span>`);
     if (you.role === 'hider' && you.heartbeatIn !== null && you.heartbeatIn < 8) eff.push(`<span class="warn">♥ pulses in ${Math.ceil(you.heartbeatIn)}s, move!</span>`);
     $('hud-effects').innerHTML = eff.map((e) => (e.startsWith('<') ? e : `<span>${e}</span>`)).join('');
@@ -291,6 +322,7 @@ export class GameView {
     switch (ev.type) {
       case 'caught':
         this.feed(`${this.name(ev.by)} caught ${this.name(ev.id)}`);
+        if (ev.by === this.myId) this.feed('⚡ Full stamina and a short speed boost!');
         sfx.caught();
         break;
       case 'phase':
@@ -301,6 +333,9 @@ export class GameView {
         break;
       case 'trap':
         this.feed(`${this.name(ev.id)} stepped on a noise trap`);
+        break;
+      case 'barricadeBroken':
+        this.feed(ev.owner === this.myId ? `${this.name(ev.id)} broke through your barricade!` : `${this.name(ev.id)} broke through a barricade`);
         break;
       case 'playerAway':
         this.away.add(ev.id);
@@ -362,7 +397,8 @@ export class GameView {
       if (!q) return p;
       return { ...p, x: q.x + (p.x - q.x) * alpha, y: q.y + (p.y - q.y) * alpha };
     });
-    this.renderer.draw({ me, snap: this.snap, players, roster: this.roster, bubbles: this.bubbles, away: this.away, now: performance.now() });
+    const preview = this.barricadePreview();
+    this.renderer.draw({ me, snap: this.snap, players, preview, roster: this.roster, bubbles: this.bubbles, away: this.away, now: performance.now() });
   }
 }
 

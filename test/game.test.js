@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { GameMap } from '../shared/map.js';
+import { GameMap, findPath } from '../shared/map.js';
 import { Game } from '../server/game.js';
 import { canSee, observe } from '../server/observe.js';
 import { loadMap } from '../server/maps.js';
-import { HEARTBEAT, PAD_RESPAWN } from '../shared/constants.js';
+import { HEARTBEAT, PAD_RESPAWN, BARRICADE, STAMINA, CATCH_REWARD } from '../shared/constants.js';
 
 // Small test arena: a wall in the middle, a bush and a lamp.
 function arena() {
@@ -181,4 +181,139 @@ test('looks: colors are unique per game, first player keeps theirs, free colors 
   assert.deepEqual([...uniqueColors(list)], [...out]);
   assert.ok(FACES.includes(defaultFace('someone')));
   assert.equal(defaultFace('someone'), defaultFace('someone'));
+});
+
+// Arena chokepoint: tile (5,1) sits between the outer wall and the middle wall.
+const build = (g, id, x = 5.5, y = 1.5) => { g.queueAction(id, { type: 'barricade', x, y }); g.step(); };
+
+test('barricades: hiders block a chokepoint (costs stamina, blocks movement and sight), only in play', () => {
+  const map = arena();
+  const g = new Game(map, { id: 't', playerIds: ['s', 'h1', 'h2'], seekerIds: ['s'], roundSeconds: 60, headstart: 1 });
+  place(g, 'h1', 4.5, 1.5);
+  build(g, 'h1');
+  assert.equal(g.state.barricades.length, 0, 'not during the head start');
+  run(g, 1.1);
+  place(g, 'h1', 4.5, 1.5);
+  place(g, 's', 7.5, 1.5, Math.PI);
+  place(g, 'h2', 2.5, 5.5);
+  build(g, 'h1');
+  assert.equal(g.state.barricades.length, 1);
+  const b = g.state.barricades[0];
+  assert.deepEqual([b.tx, b.ty], [5, 1]);
+  assert.ok(g.state.players.h1.stamina <= STAMINA.max - BARRICADE.cost + 1);
+  assert.equal(g.map.solid(5, 1), true);
+  assert.equal(map.solid(5, 1), false, 'the shared map itself is untouched');
+  assert.equal(canSee(g, g.state.players.s, g.state.players.h1), false, 'blocks the flashlight');
+  assert.ok(g.state.ripples.some((r) => r.kind === 'build'), 'building is loud');
+  g.setInput('h1', { dx: 1, dy: 0, mode: 'walk' });
+  run(g, 1);
+  assert.ok(g.state.players.h1.x < 5 - 0.3, 'blocks movement');
+  g.setInput('h1', { dx: 0, dy: 0, mode: 'walk' });
+  // one at a time + cooldown
+  g.state.players.h1.stamina = STAMINA.max;
+  place(g, 'h1', 4.5, 4.5);
+  build(g, 'h1', 5.5, 4.5);
+  assert.equal(g.state.barricades.length, 1);
+  // open floor is not a valid spot
+  g.state.players.h2.stamina = STAMINA.max;
+  place(g, 'h2', 2.5, 2.5);
+  build(g, 'h2', 3.5, 2.5);
+  assert.equal(g.state.barricades.length, 1, 'only doors and 1-tile passages');
+  // not enough stamina
+  g.state.players.h2.stamina = BARRICADE.cost - 1;
+  place(g, 'h2', 6.5, 1.5);
+  g.state.barricades = [];
+  g.map.setBarricades([]);
+  build(g, 'h2', 5.5, 1.5);
+  assert.equal(g.state.barricades.length, 0);
+});
+
+test('barricades: can\'t be built on a player, fall apart after their lifetime', () => {
+  const g = newGame();
+  run(g, 1.1);
+  place(g, 'h1', 4.5, 1.5);
+  place(g, 'h2', 5.5, 1.5);
+  build(g, 'h1');
+  assert.equal(g.state.barricades.length, 0, 'someone stands there');
+  place(g, 'h2', 2.5, 5.5);
+  build(g, 'h1');
+  assert.equal(g.state.barricades.length, 1);
+  run(g, BARRICADE.lifetime - 0.5);
+  assert.equal(g.state.barricades.length, 1);
+  run(g, 1);
+  assert.equal(g.state.barricades.length, 0);
+  assert.equal(g.map.solid(5, 1), false);
+  assert.ok(g.state.players.h1.barricadeCd === 0);
+});
+
+test('barricades: seekers break through by pushing into them, loudly', () => {
+  const g = newGame({ roundSeconds: 120 });
+  run(g, 1.1);
+  place(g, 'h1', 4.5, 1.5);
+  place(g, 's', 7.5, 1.5);
+  place(g, 'h2', 2.5, 5.5);
+  build(g, 'h1');
+  place(g, 'h1', 1.5, 3.5);
+  g.setInput('s', { dx: -1, dy: 0, mode: 'walk' });
+  run(g, 1.2);
+  assert.equal(g.state.barricades.length, 1, 'still standing after 1 s of pushing');
+  assert.ok(g.state.players.s.x > 6.3, 'seeker is blocked');
+  assert.ok(g.state.ripples.some((r) => r.kind === 'break' && r.src === 'seeker'), 'breaking is loud');
+  const hiderView = observe(g, 'h1');
+  assert.ok(hiderView.ripples.some((r) => r.kind === 'break'), 'hiders hear it');
+  assert.ok(hiderView.barricades[0].progress > 0.3);
+  let broken = false;
+  for (let i = 0; i < 30 && !broken; i++) {
+    g.step();
+    broken = g.events.some((e) => e.type === 'barricadeBroken' && e.id === 's' && e.owner === 'h1');
+  }
+  assert.ok(broken);
+  assert.equal(g.state.barricades.length, 0);
+  run(g, 0.5);
+  assert.ok(g.state.players.s.x < 6, 'the way is free again');
+});
+
+test('barricades survive snapshot/resume; seeker paths go through them', () => {
+  const map = arena();
+  const g = new Game(map, { id: 't', playerIds: ['s', 'h1', 'h2'], seekerIds: ['s'], roundSeconds: 60, headstart: 1 });
+  run(g, 1.1);
+  place(g, 'h1', 4.5, 1.5);
+  place(g, 'h2', 2.5, 5.5);
+  build(g, 'h1');
+  const g2 = Game.fromSnapshot(map, g.serialize());
+  assert.equal(g2.map.solid(5, 1), true);
+  // a snapshot from before barricades existed
+  const old = g.serialize();
+  delete old.barricades;
+  for (const p of Object.values(old.players)) { delete p.barricadeCd; delete p.boostLeft; }
+  const g3 = Game.fromSnapshot(map, old);
+  g3.step();
+  assert.deepEqual(g3.state.barricades, []);
+  // wall in the middle of the arena: from (4.5,1.5) to (6.5,1.5) the direct way is the barricaded tile
+  const around = findPath(g.map, 4.5, 1.5, 6.5, 1.5);
+  assert.ok(!around || around.every(([x, y]) => !(Math.floor(x) === 5 && Math.floor(y) === 1)));
+  const through = findPath(g.map, 4.5, 1.5, 6.5, 1.5, 4000, { throughBarricades: true });
+  assert.ok(through.length <= 3, 'straight through the barricade');
+});
+
+test('catch reward: the seeker gets full stamina and a short speed boost', () => {
+  const g = newGame();
+  run(g, 1.1);
+  place(g, 's', 3.5, 5.5);
+  place(g, 'h2', 7.5, 1.5);
+  g.state.players.s.stamina = 5;
+  place(g, 'h1', 4.1, 5.5);
+  g.step();
+  const s = g.state.players.s;
+  assert.equal(g.state.players.h1.role, 'seeker');
+  assert.ok(s.stamina >= STAMINA.max - 1);
+  assert.ok(s.boostLeft > CATCH_REWARD.boost - 0.2);
+  place(g, 's', 1.5, 3.5);
+  g.setInput('s', { dx: 0, dy: 1, mode: 'walk' });
+  g.step();
+  const y0 = s.y;
+  g.step();
+  assert.ok(Math.abs(s.y - y0 - 3.2 * CATCH_REWARD.speedMul / 20) < 1e-6, 'boosted walk speed');
+  run(g, CATCH_REWARD.boost);
+  assert.equal(s.boostLeft, 0);
 });

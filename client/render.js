@@ -45,7 +45,7 @@ export class Renderer {
     const g = c.getContext('2d');
     for (let y = 0; y < m.h; y++) {
       for (let x = 0; x < m.w; x++) {
-        const t = m.tile(x, y);
+        const t = m.baseTile(x, y); // barricades are drawn separately
         const cols = TILE_COLORS[t.name] || ['#444', '#444'];
         const r = hash(x, y);
         g.fillStyle = cols[r < 0.5 ? 0 : 1];
@@ -171,6 +171,17 @@ export class Renderer {
     // fog of war
     this.drawFog(view, seekers);
 
+    // barricades (everyone knows where they are: building one is loud)
+    for (const b of snap.barricades) this.drawBarricade(b);
+    if (view.preview) {
+      const { tx, ty } = view.preview;
+      g.strokeStyle = 'rgba(124,196,255,.9)';
+      g.setLineDash([4, 3]);
+      g.lineWidth = 2;
+      g.strokeRect(this.sx(tx) + 2, this.sy(ty) + 2, px - 4, px - 4);
+      g.setLineDash([]);
+    }
+
     // pads (known positions, timers)
     for (const p of snap.pads) {
       const x = this.sx(p.x), y = this.sy(p.y);
@@ -214,7 +225,7 @@ export class Renderer {
     for (const r of snap.ripples) {
       const k = Math.min(1, r.age / r.ttl);
       const rad = r.r * px * (0.25 + 0.75 * Math.sqrt(k));
-      const col = r.kind === 'heart' ? '255,80,110' : r.kind === 'trap' ? '255,120,60' : r.kind === 'echo' ? '124,196,255' : r.kind === 'door' ? '255,220,150' : '230,235,255';
+      const col = r.kind === 'heart' ? '255,80,110' : r.kind === 'trap' ? '255,120,60' : r.kind === 'echo' ? '124,196,255' : r.kind === 'door' ? '255,220,150' : r.kind === 'build' || r.kind === 'break' ? '214,160,100' : '230,235,255';
       g.strokeStyle = `rgba(${col},${(1 - k) * 0.9})`;
       g.lineWidth = r.kind === 'heart' ? 3 : 2;
       g.beginPath();
@@ -251,6 +262,44 @@ export class Renderer {
     // players
     const all = [...view.players, { ...me, isMe: true }];
     for (const p of all) this.drawPlayer(p, view);
+  }
+
+  drawBarricade(b) {
+    const g = this.ctx, px = this.px;
+    const x = this.sx(b.tx), y = this.sy(b.ty);
+    const fade = Math.min(1, b.left / 3); // crumbles away at the end
+    g.globalAlpha = 0.35 + 0.65 * fade;
+    g.fillStyle = '#3b2a1a';
+    g.fillRect(x, y, px, px);
+    g.fillStyle = '#8a5a2e';
+    for (let i = 0; i < 3; i++) g.fillRect(x + px * 0.06, y + px * (0.1 + i * 0.3), px * 0.88, px * 0.2);
+    g.strokeStyle = '#5e3b1c';
+    g.lineWidth = Math.max(2, px * 0.08);
+    g.beginPath();
+    g.moveTo(x + px * 0.12, y + px * 0.12);
+    g.lineTo(x + px * 0.88, y + px * 0.88);
+    g.stroke();
+    if (b.progress > 0) {
+      // cracks + a bar showing how close the seekers are to breaking through
+      g.strokeStyle = 'rgba(0,0,0,.7)';
+      g.lineWidth = 1.5;
+      g.beginPath();
+      g.moveTo(x + px * 0.5, y + px * 0.5);
+      g.lineTo(x + px * (0.5 - 0.4 * b.progress), y + px * 0.2);
+      g.moveTo(x + px * 0.5, y + px * 0.5);
+      g.lineTo(x + px * (0.5 + 0.4 * b.progress), y + px * 0.85);
+      g.stroke();
+      g.fillStyle = 'rgba(0,0,0,.6)';
+      g.fillRect(x, y - 6, px, 4);
+      g.fillStyle = '#ff6b6b';
+      g.fillRect(x, y - 6, px * Math.min(1, b.progress), 4);
+    }
+    if (b.mine) {
+      g.strokeStyle = 'rgba(124,196,255,.8)';
+      g.lineWidth = 2;
+      g.strokeRect(x + 1, y + 1, px - 2, px - 2);
+    }
+    g.globalAlpha = 1;
   }
 
   drawFog(view, seekers) {

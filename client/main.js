@@ -1,7 +1,7 @@
 // App shell: auth, home, lobby, queue, game lifecycle, invites, toasts.
 import { Net } from './net.js';
 import { GameView, escapeHtml } from './game.js';
-import { QUICK_CHAT, COLORS, ITEMS, PAD_RESPAWN } from '/shared/constants.js';
+import { QUICK_CHAT, COLORS, ITEMS, PAD_RESPAWN, BARRICADE, CATCH_REWARD } from '/shared/constants.js';
 import { sfx } from './audio.js';
 import { avatarHTML, avatarURL, drawAvatar, FACES, FACE_LABELS } from './faces.js';
 
@@ -281,8 +281,19 @@ function renderGuide() {
       ${itemCards('hider')}
     </section>
     <section>
+      <h3>🧱 Barricades (every hider)</h3>
+      <div class="g-item">
+        <div class="g-icon" aria-hidden="true">🧱</div>
+        <div><div class="g-name">Barricade <span class="g-fact">${BARRICADE.cost} stamina</span><span class="g-fact">lasts ${BARRICADE.lifetime} s</span><span class="g-fact">every ${BARRICADE.cooldown} s</span></div>
+        <p>Aim at a doorway or a 1-tile-wide passage next to you and press <kbd>Q</kbd>. A dashed square shows where it will go. It blocks everyone's way and sight.</p>
+        <p>Building it is loud. Seekers break it by walking into it for ${BARRICADE.breakTime} s, which is loud too, so you hear them coming. You can have one standing at a time.</p>
+        <p class="mute">💡 Slam a door shut behind you when a seeker is on your heels, then slip away while they break through.</p></div>
+      </div>
+    </section>
+    <section>
       <h3>🔦 Seeker items</h3>
       ${itemCards('seeker')}
+      <p class="mute">⚡ Every catch refills your stamina and makes you ${Math.round((CATCH_REWARD.speedMul - 1) * 100)} % faster for ${CATCH_REWARD.boost} s.</p>
     </section>
     <section>
       <h3>Controls</h3>
@@ -291,6 +302,7 @@ function renderGuide() {
         <li><kbd>Shift</kbd> sneak: quiet, uses stamina</li>
         <li><kbd>Space</kbd> sprint: fast, loud, uses stamina</li>
         <li><kbd>E</kbd> / left click: use item</li>
+        <li><kbd>Q</kbd> hiders: build a barricade where you aim</li>
         <li><kbd>I</kbd> item info</li>
         <li>Right click: mark a spot for your seeker team</li>
         <li><kbd>1</kbd>–<kbd>8</kbd> quick chat</li>

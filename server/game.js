@@ -2,8 +2,10 @@
 // The session layer feeds inputs and calls step(); state is fully serializable for snapshots.
 import {
   DT, ROUND_SECONDS, HEADSTART_SECONDS, FINAL_HUSH_SECONDS, CATCH_DISTANCE, NOISE_BASE, NOISE_INTERVAL,
-  NOISE_MIN, RIPPLE_TTL, HEARTBEAT, ITEMS, ITEM_PICKUP_RADIUS, PAD_RESPAWN, MARKER_TTL, STAMINA, LATE_CATCH_COUNT, LATE_CATCH_WINDOW } from '../shared/constants.js';
+  NOISE_MIN, RIPPLE_TTL, HEARTBEAT, ITEMS, ITEM_PICKUP_RADIUS, PAD_RESPAWN, MARKER_TTL, STAMINA, LATE_CATCH_COUNT, LATE_CATCH_WINDOW,
+  PLAYER_RADIUS, BARRICADE, CATCH_REWARD } from '../shared/constants.js';
 import { stepMovement } from '../shared/physics.js';
+import { pickBarricadeTile, tileDist2 } from '../shared/map.js';
 
 const dist2 = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 
@@ -21,12 +23,19 @@ export class Game {
    * @param {object} opts { id, playerIds, seekerIds, roundSeconds, headstart }
    */
   constructor(map, opts) {
-    this.map = map;
+    this.map = map.withOverlay(); // barricades of this game
     this.events = [];
     this.inputs = new Map();
     this.actions = [];
     if (opts.state) {
       this.state = opts.state;
+      // snapshots from before barricades existed
+      this.state.barricades ??= [];
+      for (const p of Object.values(this.state.players)) {
+        p.barricadeCd ??= 0;
+        p.boostLeft ??= 0;
+      }
+      this.map.setBarricades(this.state.barricades);
       return;
     }
     const seekerSet = new Set(opts.seekerIds);
@@ -41,7 +50,7 @@ export class Game {
         id, role: seeker ? 'seeker' : 'hider', startRole: seeker ? 'seeker' : 'hider',
         x: sp.x, y: sp.y, aim: seeker ? -Math.PI / 2 : 0, stamina: STAMINA.max, mode: 'idle', lastMode: 'idle',
         item: null, caughtAt: null, caughtBy: null, catches: 0,
-        slowLeft: 0, softLeft: 0, calmLeft: 0, wideLeft: 0,
+        slowLeft: 0, softLeft: 0, calmLeft: 0, wideLeft: 0, barricadeCd: 0, boostLeft: 0,
         anchorX: sp.x, anchorY: sp.y, stillTime: 0, heartCd: 0, finalCd: 0, noiseCd: 0,
         tileKey: -1, lastSeq: 0,
       };
@@ -66,6 +75,7 @@ export class Game {
       traps: [],
       markers: [],
       echoes: [],
+      barricades: [],
       nextId: 1,
     };
   }
@@ -144,7 +154,7 @@ export class Game {
 
     // movement + noise
     for (const p of Object.values(s.players)) {
-      for (const k of ['slowLeft', 'softLeft', 'calmLeft', 'wideLeft']) if (p[k] > 0) p[k] = Math.max(0, p[k] - dt);
+      for (const k of ['slowLeft', 'softLeft', 'calmLeft', 'wideLeft', 'barricadeCd', 'boostLeft']) if (p[k] > 0) p[k] = Math.max(0, p[k] - dt);
       const input = this.inputs.get(p.id) || { dx: 0, dy: 0, mode: 'walk' };
       if (Number.isFinite(input.aim)) p.aim = input.aim;
       if (input.seq) p.lastSeq = input.seq;
@@ -157,6 +167,7 @@ export class Game {
     const actions = this.actions;
     this.actions = [];
     for (const a of actions) this.applyAction(a);
+    this.updateBarricades(dt);
 
     if (s.phase === 'play') {
       this.pickups();
@@ -199,6 +210,10 @@ export class Game {
       if (p.role !== 'seeker' || !Number.isFinite(a.x) || !Number.isFinite(a.y)) return;
       s.markers = s.markers.filter((m) => m.by !== p.id);
       s.markers.push({ by: p.id, x: a.x, y: a.y, left: MARKER_TTL });
+      return;
+    }
+    if (a.type === 'barricade') {
+      this.buildBarricade(p, a);
       return;
     }
     if (a.type !== 'use' || !p.item || p.frozen) return;
@@ -249,6 +264,69 @@ export class Game {
         break;
     }
     this.events.push({ type: 'use', id: p.id, item });
+  }
+
+  // a: { x, y } where the hider aims. Uses that tile if possible, otherwise the closest allowed tile within reach.
+  buildBarricade(p, a) {
+    const s = this.state;
+    if (p.role !== 'hider' || s.phase !== 'play' || p.barricadeCd > 0 || p.stamina < BARRICADE.cost) return;
+    if (s.barricades.some((b) => b.owner === p.id)) return;
+    const ax = Number.isFinite(a.x) ? a.x : p.x + Math.cos(p.aim);
+    const ay = Number.isFinite(a.y) ? a.y : p.y + Math.sin(p.aim);
+    const players = Object.values(s.players);
+    const spot = pickBarricadeTile(this.map, p, ax, ay, (tx, ty) =>
+      !players.some((q) => tileDist2(q.x, q.y, tx, ty) < (PLAYER_RADIUS + 0.02) ** 2) &&
+      !s.pads.some((pad) => Math.floor(pad.x) === tx && Math.floor(pad.y) === ty));
+    if (!spot) return;
+    const b = { id: s.nextId++, tx: spot.tx, ty: spot.ty, x: spot.tx + 0.5, y: spot.ty + 0.5, owner: p.id, left: BARRICADE.lifetime, progress: 0, noiseCd: 0 };
+    s.barricades.push(b);
+    this.map.setBarricades(s.barricades);
+    p.stamina -= BARRICADE.cost;
+    p.barricadeCd = BARRICADE.cooldown;
+    this.addRipple(b.x, b.y, BARRICADE.buildNoise, 'build', 'hider', p.id);
+    this.events.push({ type: 'barricade', id: p.id, tx: b.tx, ty: b.ty });
+  }
+
+  // Seekers pushing into a barricade break it (noisy). Unattended ones slowly recover, and they fall apart in time.
+  updateBarricades(dt) {
+    const s = this.state;
+    if (!s.barricades.length) return;
+    const before = s.barricades.length;
+    const pushers = s.phase === 'play' ? this.seekers().filter((k) => !k.frozen) : [];
+    s.barricades = s.barricades.filter((b) => {
+      b.left -= dt;
+      if (b.left <= 0) return false;
+      let pushing = 0, by = null;
+      for (const k of pushers) {
+        const inp = this.inputs.get(k.id);
+        if (!inp) continue;
+        const ix = +inp.dx || 0, iy = +inp.dy || 0;
+        const len = Math.hypot(ix, iy);
+        if (len < 0.01 || tileDist2(k.x, k.y, b.tx, b.ty) > (PLAYER_RADIUS + 0.2) ** 2) continue;
+        const ox = b.x - k.x, oy = b.y - k.y;
+        if (((ix * ox + iy * oy) / len / (Math.hypot(ox, oy) || 1)) < 0.3) continue;
+        pushing++;
+        by = k.id;
+      }
+      if (!pushing) {
+        b.progress = Math.max(0, b.progress - dt * 0.5);
+        b.noiseCd = 0;
+        return true;
+      }
+      b.progress += dt * pushing;
+      if (b.progress >= BARRICADE.breakTime) {
+        this.addRipple(b.x, b.y, BARRICADE.brokenNoise, 'break', 'seeker', by);
+        this.events.push({ type: 'barricadeBroken', id: by, owner: b.owner });
+        return false;
+      }
+      b.noiseCd -= dt;
+      if (b.noiseCd <= 0) {
+        this.addRipple(b.x, b.y, BARRICADE.breakNoise, 'break', 'seeker', by);
+        b.noiseCd = BARRICADE.breakNoiseEvery;
+      }
+      return true;
+    });
+    if (s.barricades.length !== before) this.map.setBarricades(s.barricades);
   }
 
   pickups() {
@@ -327,6 +405,8 @@ export class Game {
         h.calmLeft = 0;
         h.softLeft = 0;
         k.catches++;
+        k.stamina = STAMINA.max; // the hunter "eats": full stamina and a short burst of speed
+        k.boostLeft = CATCH_REWARD.boost;
         this.events.push({ type: 'caught', id: h.id, by: k.id });
         break;
       }

@@ -1,5 +1,5 @@
 // Map model shared by server, bots and client: tiles, collision, line of sight, visibility polygons.
-import { PLAYER_RADIUS } from './constants.js';
+import { PLAYER_RADIUS, BARRICADE } from './constants.js';
 
 // Tile legend (ASCII in map files).
 export const TILE = {
@@ -14,6 +14,8 @@ export const TILE = {
   '*': { name: 'bush', noiseMul: 1, noiseAdd: 1.3, speed: 0.7, bush: true },
   D: { name: 'door', noiseMul: 1, noiseAdd: 0, speed: 1, door: true },
 };
+// Barricades are not part of map files: each game lays them over the map (see GameMap.withOverlay).
+export const BARRICADE_TILE = { name: 'barricade', solid: true, opaque: true, barricade: true };
 const CODES = Object.keys(TILE);
 const BY_CODE = CODES.map((c) => TILE[c]);
 const CODE_OF = Object.fromEntries(CODES.map((c, i) => [c, i]));
@@ -37,6 +39,27 @@ export class GameMap {
     this.pads = def.pads || [];
     this.spawns = def.spawns;
     this.def = def;
+    this.overlay = new Map(); // tile index → tile def placed on top of the map during a game (barricades)
+  }
+
+  // A view of this map with its own overlay. Maps are shared between games, overlays are per game/viewer.
+  withOverlay() {
+    const m = Object.create(this);
+    m.base = this.base ?? this;
+    m.overlay = new Map();
+    return m;
+  }
+  setBarricades(list = []) {
+    this.overlay.clear();
+    for (const b of list) this.overlay.set(b.ty * this.w + b.tx, BARRICADE_TILE);
+  }
+  isBarricade(tx, ty) {
+    return this.overlay.get(ty * this.w + tx) === BARRICADE_TILE;
+  }
+  // The tile from the map file, ignoring the overlay.
+  baseTile(tx, ty) {
+    if (tx < 0 || ty < 0 || tx >= this.w || ty >= this.h) return TILE['#'];
+    return BY_CODE[this.tiles[ty * this.w + tx]];
   }
 
   char(x, y) {
@@ -44,6 +67,10 @@ export class GameMap {
   }
   tile(tx, ty) {
     if (tx < 0 || ty < 0 || tx >= this.w || ty >= this.h) return TILE['#'];
+    if (this.overlay.size) {
+      const o = this.overlay.get(ty * this.w + tx);
+      if (o) return o;
+    }
     return BY_CODE[this.tiles[ty * this.w + tx]];
   }
   tileAtPos(x, y) {
@@ -169,13 +196,53 @@ export class GameMap {
   }
 }
 
+// Can a barricade go on this tile (ignoring players and pads)? Doors and 1-tile-wide passages only.
+export function barricadeSpotOk(map, tx, ty) {
+  if (tx <= 0 || ty <= 0 || tx >= map.w - 1 || ty >= map.h - 1) return false;
+  const t = map.baseTile(tx, ty);
+  if (t.solid || map.isBarricade(tx, ty)) return false;
+  if (t.door) return true;
+  const solid = (x, y) => !!map.baseTile(x, y).solid;
+  return (solid(tx - 1, ty) && solid(tx + 1, ty)) || (solid(tx, ty - 1) && solid(tx, ty + 1));
+}
+
+// Where a barricade aimed at (ax,ay) by a hider at `from` would go: the aimed tile if allowed, otherwise the allowed
+// tile within reach closest to the aim point. free(tx,ty) adds checks the map can't know (players, pads). Or null.
+export function pickBarricadeTile(map, from, ax, ay, free = () => true) {
+  const ok = (tx, ty) =>
+    barricadeSpotOk(map, tx, ty) && (tx + 0.5 - from.x) ** 2 + (ty + 0.5 - from.y) ** 2 <= BARRICADE.reach ** 2 && free(tx, ty);
+  if (ok(Math.floor(ax), Math.floor(ay))) return { tx: Math.floor(ax), ty: Math.floor(ay) };
+  let spot = null, best = Infinity;
+  const r = Math.ceil(BARRICADE.reach);
+  for (let ty = Math.floor(from.y) - r; ty <= Math.floor(from.y) + r; ty++) {
+    for (let tx = Math.floor(from.x) - r; tx <= Math.floor(from.x) + r; tx++) {
+      if (!ok(tx, ty)) continue;
+      const d = (tx + 0.5 - ax) ** 2 + (ty + 0.5 - ay) ** 2;
+      if (d < best) {
+        best = d;
+        spot = { tx, ty };
+      }
+    }
+  }
+  return spot;
+}
+
+// Squared distance from a point to tile (tx,ty).
+export function tileDist2(x, y, tx, ty) {
+  const cx = Math.max(tx, Math.min(x, tx + 1)), cy = Math.max(ty, Math.min(y, ty + 1));
+  return (x - cx) ** 2 + (y - cy) ** 2;
+}
+
 // Shortest-path helper over the tile grid (8-neighbour A*). Returns array of tile centers or null.
-export function findPath(map, sx, sy, gx, gy, maxNodes = 4000) {
+// opts.throughBarricades: barricade tiles count as walkable (seekers break them), at an extra cost.
+export function findPath(map, sx, sy, gx, gy, maxNodes = 4000, opts = {}) {
+  const through = !!opts.throughBarricades && map.overlay.size > 0;
+  const walkable = through ? (x, y) => map.walkable(x, y) || map.isBarricade(x, y) : (x, y) => map.walkable(x, y);
   const w = map.w, h = map.h;
   const start = Math.floor(sy) * w + Math.floor(sx);
   const goal = Math.floor(gy) * w + Math.floor(gx);
   if (start === goal) return [];
-  if (!map.walkable(goal % w, Math.floor(goal / w))) return null;
+  if (!walkable(goal % w, Math.floor(goal / w))) return null;
   const g = new Float32Array(w * h).fill(Infinity);
   const came = new Int32Array(w * h).fill(-1);
   const closed = new Uint8Array(w * h);
@@ -227,10 +294,10 @@ export function findPath(map, sx, sy, gx, gy, maxNodes = 4000) {
       for (let ox = -1; ox <= 1; ox++) {
         if (!ox && !oy) continue;
         const nx = cx + ox, ny = cy + oy;
-        if (!map.walkable(nx, ny)) continue;
-        if (ox && oy && (!map.walkable(cx + ox, cy) || !map.walkable(cx, cy + oy))) continue; // no corner cutting
+        if (!walkable(nx, ny)) continue;
+        if (ox && oy && (!walkable(cx + ox, cy) || !walkable(cx, cy + oy))) continue; // no corner cutting
         const t = map.tile(nx, ny);
-        const cost = (ox && oy ? 1.414 : 1) / (t.speed || 1);
+        const cost = (ox && oy ? 1.414 : 1) / (t.speed || 1) + (t.barricade ? 4 : 0);
         const n = ny * w + nx;
         const ng = g[cur] + cost;
         if (ng < g[n]) {

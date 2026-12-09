@@ -7,6 +7,7 @@ export const C_SIZE = 14;
 
 const waypointCache = new Map();
 export function waypoints(map) {
+  map = map.base ?? map; // ignore barricades
   if (!waypointCache.has(map.id)) {
     const out = [];
     for (let y = 1; y < map.h - 1; y += 2) {

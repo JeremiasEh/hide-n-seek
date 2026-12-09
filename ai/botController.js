@@ -1,7 +1,7 @@
 // Bot controller: perception → brain (prior + residual) → goal → A* path → per-tick input.
 // Bots only ever receive the same filtered observation a human client gets.
-import { DT, ITEMS } from '../shared/constants.js';
-import { findPath } from '../shared/map.js';
+import { DT, ITEMS, BARRICADE, PLAYER_RADIUS } from '../shared/constants.js';
+import { findPath, barricadeSpotOk } from '../shared/map.js';
 import { Perception } from './features.js';
 import { candidatePrior, modePrior, scoreCandidates, headOutputs, softmax, MODES, DEFAULT_TRAITS } from './brain.js';
 import { mulberry32, gaussian } from './rng.js';
@@ -10,13 +10,13 @@ const sigmoid = (x) => 1 / (1 + Math.exp(-x));
 
 export class BotController {
   constructor(map, id, brain, { traits = {}, seed = 1, tilt = 0 } = {}) {
-    this.map = map;
+    this.map = map.withOverlay(); // barricades as this bot sees them
     this.id = id;
     this.brain = brain;
     this.traits = { ...DEFAULT_TRAITS, ...traits };
     this.tilt = tilt;
     this.rnd = mulberry32(seed);
-    this.perception = new Perception(map, id);
+    this.perception = new Perception(map.base ?? map, id);
     this.buffer = [];
     this.goal = null;
     this.path = [];
@@ -39,7 +39,8 @@ export class BotController {
     this.buffer.push(obs);
     if (this.buffer.length > 30) this.buffer.shift();
     const delayed = this.buffer[Math.max(0, this.buffer.length - 1 - this.delayTicks)];
-    const view = { ...delayed, you: obs.you, pads: obs.pads, tick: obs.tick, timeLeft: obs.timeLeft, phase: obs.phase, counts: obs.counts };
+    const view = { ...delayed, you: obs.you, pads: obs.pads, barricades: obs.barricades || [], tick: obs.tick, timeLeft: obs.timeLeft, phase: obs.phase, counts: obs.counts };
+    this.map.setBarricades(view.barricades);
     const p = this.perception;
     p.update(view);
     const me = obs.you;
@@ -81,7 +82,8 @@ export class BotController {
         if (gd < 0.25) this.goal = { kind: 'stay', x: me.x, y: me.y };
       } else {
         if (t >= this.nextPath || !this.path || this.stuckTime > 0.6) {
-          this.path = findPath(this.map, me.x, me.y, g.x, g.y, 3000) || [];
+          // seekers path straight through barricades and break them by walking into them
+          this.path = findPath(this.map, me.x, me.y, g.x, g.y, 3000, { throughBarricades: me.role === 'seeker' }) || [];
           this.nextPath = t + 1.2;
           this.stuckTime = 0;
         }
@@ -156,10 +158,49 @@ export class BotController {
         actions.push({ type: 'use', x: u.x, y: u.y });
       }
     }
+    // hiders on the run block the doorway/passage between them and the seeker
+    if (role === 'hider' && view.phase === 'play' && !me.barricadeUp && me.barricadeCd <= 0 && me.stamina >= BARRICADE.cost) {
+      // the closest seeker seen or heard in the last few seconds
+      let threat = nearestEnemy < 9 ? nearest : null;
+      if (!threat) {
+        let best = 9;
+        for (const x of threats) {
+          const d = Math.hypot(x.x - me.x, x.y - me.y);
+          if (x.fresh > 0.6 && d < best) { best = d; threat = x; }
+        }
+      }
+      const spot = threat && barricadeSpot(this.map, me, threat, view);
+      if (spot && this.rnd() > traits.mistakeRate) actions.push({ type: 'barricade', x: spot.x, y: spot.y });
+    }
     // occasional hesitation (human-like)
     if (this.rnd() < 0.02 * (1 - traits.aggression) + this.tilt * 0.01 && !danger) this.hesitateUntil = p.time + 0.3 + this.rnd() * 0.7;
     this.lastDecision = { g, cands, priors, chosen: idx, mode: this.mode };
   }
+}
+
+// A tile within reach that lies between me and the enemy and that nobody stands on.
+export function barricadeSpot(map, me, enemy, view) {
+  const ex = enemy.x - me.x, ey = enemy.y - me.y;
+  const ed = Math.hypot(ex, ey);
+  const others = [me, enemy, ...view.players];
+  let best = null, bestD = Infinity;
+  const r = Math.ceil(BARRICADE.reach);
+  for (let ty = Math.floor(me.y) - r; ty <= Math.floor(me.y) + r; ty++) {
+    for (let tx = Math.floor(me.x) - r; tx <= Math.floor(me.x) + r; tx++) {
+      if (!barricadeSpotOk(map, tx, ty)) continue;
+      const cx = tx + 0.5, cy = ty + 0.5;
+      const d = Math.hypot(cx - me.x, cy - me.y);
+      if (d > BARRICADE.reach) continue;
+      if ((cx - me.x) * ex + (cy - me.y) * ey <= 0 || Math.hypot(enemy.x - cx, enemy.y - cy) >= ed) continue;
+      if (others.some((q) => Math.abs(q.x - cx) < 0.5 + PLAYER_RADIUS && Math.abs(q.y - cy) < 0.5 + PLAYER_RADIUS)) continue;
+      if (view.pads.some((q) => Math.floor(q.x) === tx && Math.floor(q.y) === ty)) continue;
+      if (d < bestD) {
+        bestD = d;
+        best = { x: cx, y: cy };
+      }
+    }
+  }
+  return best;
 }
 
 function sample(probs, rnd) {

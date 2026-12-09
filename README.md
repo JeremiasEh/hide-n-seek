@@ -28,6 +28,8 @@ Open the page in a few browser tabs, or click **Play ranked**. If not enough peo
 | **Heartbeat** | If you stand within 2 tiles of the same spot for 20 s, your heartbeat pulses every 5 s. During the last 60 s (**Final Hush**), every hider pulses every 10 s. |
 | **Items** | Fixed pads with fixed, visible respawn timers, so there's no luck involved. `E` or click to use. |
 | **Seekers' team** | Right-click places a marker that only seekers can see. |
+| **Barricades** | Every hider can block a doorway or a 1-tile-wide passage: aim and press `Q` (30 stamina, one standing at a time, 25 s cooldown). It blocks movement and sight for everyone and falls apart after 45 s. Building it makes a ripple. Seekers break it by walking into it for 2 s, which makes ripples the hiders see. |
+| **Catch reward** | A seeker who catches a hider gets full stamina and 25 % more speed for 3 s. |
 
 **Hider items:** 👣 Decoy (fake ripples) · 💨 Smoke (blocks flashlights) · 🥿 Soft shoes (silent sprint) · 💤 Calm (hides your heartbeat)
 **Seeker items:** 🔥 Flare (lights an area) · 🪤 Noise trap (hidden mine) · 🔦 Wide beam (140° cone) · 📡 Echo (reveals nearby heartbeats)

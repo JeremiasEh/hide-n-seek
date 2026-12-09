@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0
+- **Barricades:** every hider can block a doorway or a 1-tile-wide passage. Aim at it and press `Q`, and a dashed square shows where it will go.
+  - Costs 30 stamina. You can have one standing at a time, with a 25 s cooldown after building. It falls apart after 45 s.
+  - It blocks movement and sight for everyone, including the flashlight and catches through it.
+  - Building it makes a noise ripple. Seekers break it by walking into it for 2 s, which also makes ripples, so hiders hear them coming.
+  - AI players use it too: hiders block the way behind them when a seeker is close, and seekers break through barricades on their path.
+- **Seekers "eat":** every catch refills the seeker's stamina and gives 25 % more speed for 3 s.
+- The Guide, the how-to-play box and the in-game controls hint explain both.
+
 ## 0.1.5
 - Ranked points for caught hiders:
   - The later you are caught, the fewer points you lose (equal ratings: about −12 when caught right away, −3 after 4 minutes). It's always a minus, Shade catches only soften it.

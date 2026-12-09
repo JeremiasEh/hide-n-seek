@@ -95,6 +95,23 @@ export const LATE_CATCH_WINDOW = 120;
 
 export const MARKER_TTL = 6;
 
+// Barricades: every hider can block a doorway or a 1-tile-wide passage (Q). Building costs stamina and is noisy.
+// Seekers break one by pushing into it for breakTime seconds (also noisy); it falls apart after lifetime seconds.
+export const BARRICADE = {
+  cost: 30, // stamina
+  cooldown: 25, // seconds after building before the same hider can build again
+  lifetime: 45,
+  reach: 1.8, // max distance from the hider to the tile center
+  breakTime: 2,
+  buildNoise: 4, // ripple radius when built
+  breakNoise: 5, // ripple radius every breakNoiseEvery seconds while seekers push into it
+  breakNoiseEvery: 0.5,
+  brokenNoise: 8, // ripple radius when it breaks
+};
+
+// A seeker who catches a hider gets full stamina and a short speed boost.
+export const CATCH_REWARD = { boost: 3, speedMul: 1.25 };
+
 export const QUICK_CHAT = ['gg', 'nooo', 'how??', 'nice one', 'camper!', 'lag…', 'one more!', 'gl hf', '😤', '😂', '👀', '🫣'];
 
 export const COLORS = [

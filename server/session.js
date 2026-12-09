@@ -212,7 +212,7 @@ export class GameSession {
     g.step(DT);
     let important = false;
     for (const ev of g.events) {
-      if (ev.type === 'caught' || ev.type === 'lastHider' || ev.type === 'phase' || ev.type === 'trap') {
+      if (ev.type === 'caught' || ev.type === 'lastHider' || ev.type === 'phase' || ev.type === 'trap' || ev.type === 'barricadeBroken') {
         this.broadcastEvent(ev);
         this.hub.personas.onGameEvent(ev, this);
       }

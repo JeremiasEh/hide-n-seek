@@ -1,7 +1,7 @@
 // Movement step shared by the authoritative server and the client-side prediction.
-import { SPEED, STAMINA } from './constants.js';
+import { SPEED, STAMINA, CATCH_REWARD } from './constants.js';
 
-// p: { x, y, stamina, slowLeft, frozen }  input: { dx, dy, mode }
+// p: { x, y, stamina, slowLeft, boostLeft, frozen }  input: { dx, dy, mode }
 // Returns the effective movement mode ('idle' | 'sneak' | 'walk' | 'sprint').
 export function stepMovement(map, p, input, dt) {
   let dx = +input.dx || 0, dy = +input.dy || 0;
@@ -25,6 +25,7 @@ export function stepMovement(map, p, input, dt) {
   const floor = map.tileAtPos(p.x, p.y);
   let speed = SPEED[mode] * (floor.speed || 1);
   if (p.slowLeft > 0) speed *= 0.5;
+  if (p.boostLeft > 0) speed *= CATCH_REWARD.speedMul;
   const next = map.move(p.x, p.y, dx * speed * dt, dy * speed * dt);
   p.x = next.x;
   p.y = next.y;

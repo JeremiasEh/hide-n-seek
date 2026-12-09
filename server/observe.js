@@ -1,6 +1,6 @@
 // Builds the per-player filtered view of the game. Used for network snapshots AND bot observations,
 // so bots never see more than a human would.
-import { VISION, HEARTBEAT } from '../shared/constants.js';
+import { VISION, HEARTBEAT, BARRICADE } from '../shared/constants.js';
 
 function angleDiff(a, b) {
   let d = a - b;
@@ -86,6 +86,8 @@ export function observe(game, id) {
     you: {
       id: me.id, role: me.role, x: round(me.x), y: round(me.y), aim: round(me.aim), stamina: Math.round(me.stamina),
       item: me.item, mode: me.mode, frozen: !!me.frozen, seq: me.lastSeq,
+      barricadeCd: round(me.barricadeCd || 0), boostLeft: round(me.boostLeft || 0),
+      barricadeUp: s.barricades.some((b) => b.owner === me.id),
       slowLeft: round(me.slowLeft), softLeft: round(me.softLeft), calmLeft: round(me.calmLeft), wideLeft: round(me.wideLeft),
       still: me.role === 'hider' ? round(me.stillTime) : 0,
       heartbeatIn: me.role === 'hider' && me.calmLeft <= 0 ? round(Math.max(0, HEARTBEAT.stillAfter - me.stillTime)) : null,
@@ -100,6 +102,8 @@ export function observe(game, id) {
     traps: seeker ? s.traps.map((t) => ({ id: t.id, x: round(t.x), y: round(t.y) })) : [],
     markers: seeker ? s.markers.map((m) => ({ by: m.by, x: round(m.x), y: round(m.y), left: round(m.left) })) : [],
     echoes: seeker ? s.echoes.map((e) => ({ x: round(e.x), y: round(e.y), left: round(e.left) })) : [],
+    // Barricades are physical and loud to build, so everyone knows where they are (needed for collision prediction too).
+    barricades: s.barricades.map((b) => ({ id: b.id, tx: b.tx, ty: b.ty, left: round(b.left), progress: round(b.progress / BARRICADE.breakTime), mine: b.owner === me.id })),
     counts: { hiders: game.hiders().length, seekers: game.seekers().length },
   };
 }

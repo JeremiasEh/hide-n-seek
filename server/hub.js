@@ -148,6 +148,7 @@ export class Hub {
       case 'input': return session?.input(uid, msg);
       case 'use': return session?.action(uid, { type: 'use', x: msg.x, y: msg.y });
       case 'marker': return session?.action(uid, { type: 'marker', x: msg.x, y: msg.y });
+      case 'barricade': return session?.action(uid, { type: 'barricade', x: msg.x, y: msg.y });
       case 'chat': {
         const text = QUICK_CHAT[msg.i | 0];
         if (!text) return;
