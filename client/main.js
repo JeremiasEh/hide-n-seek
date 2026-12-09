@@ -2,6 +2,8 @@
 import { Net } from './net.js';
 import { GameView, escapeHtml } from './game.js';
 import { QUICK_CHAT, COLORS, ITEMS, PAD_RESPAWN, BARRICADE, CATCH_REWARD } from '/shared/constants.js';
+import { RUNES, runesFor, runeUnlocked, validRunes } from '/shared/runes.js';
+import { MAX_LEVEL } from '/shared/levels.js';
 import { sfx } from './audio.js';
 import { avatarHTML, avatarURL, drawAvatar, FACES, FACE_LABELS } from './faces.js';
 
@@ -86,7 +88,14 @@ function renderMe() {
   $('me-name').textContent = state.user.name;
   $('me-rating').textContent = state.user.rating;
   $('me-avatar').src = avatarURL(state.user.color, state.user.face, 30);
+  $('me-lvl').textContent = state.user.level ?? 1;
+  $('me-xp').style.width = `${xpPct(state.user)}%`;
+  $('me-level').title = levelText(state.user);
 }
+
+const lvlBadge = (p) => `<span class="lvl" title="Level ${p.level ?? 1}">${p.level ?? 1}</span>`;
+const xpPct = (u) => (u.xpNeed ? Math.round((100 * (u.xpInto || 0)) / u.xpNeed) : 100);
+const levelText = (u) => (u.level >= MAX_LEVEL ? `Level ${u.level} (max)` : `Level ${u.level ?? 1} · ${u.xpInto ?? 0} / ${u.xpNeed ?? '?'} XP to level ${(u.level ?? 1) + 1}`);
 
 async function goHome() {
   state.lobby = null;
@@ -105,7 +114,7 @@ async function refreshHome() {
     const [me, lb, saved, online] = await Promise.all([api('/api/me'), api('/api/leaderboard'), api('/api/saved-games'), api('/api/online')]);
     state.user = me.user;
     renderMe();
-    $('leaderboard').innerHTML = lb.players.map((p) => `<li>${avatarHTML(p)}<span class="name">${escapeHtml(p.name)}</span><span class="rating">${p.rating}</span></li>`).join('');
+    $('leaderboard').innerHTML = lb.players.map((p) => `<li>${avatarHTML(p)}${lvlBadge(p)}<span class="name">${escapeHtml(p.name)}</span><span class="rating">${p.rating}</span></li>`).join('');
     $('saved-games').innerHTML = saved.games.length
       ? `<h2 style="margin-top:16px">Saved games</h2><ul class="online-list saved">${saved.games.map((g) => `<li><span class="name">${escapeHtml(g.players.join(', '))}<br><span class="mute">${Math.floor(g.timeLeft / 60)}:${String(g.timeLeft % 60).padStart(2, '0')} left · ${new Date(g.savedAt).toLocaleString()}</span></span><button data-resume="${g.id}">Resume</button></li>`).join('')}</ul>`
       : '';
@@ -118,7 +127,7 @@ async function refreshHome() {
 
 function renderOnline(el, list, invite) {
   el.innerHTML = list.length
-    ? list.map((p) => `<li>${avatarHTML(p)}<span class="name">${escapeHtml(p.name)} <span class="mute">${p.rating}</span></span><span class="mute">${p.status}</span>${invite && p.status === 'online' ? `<button data-invite="${escapeHtml(p.name)}">Invite</button>` : ''}</li>`).join('')
+    ? list.map((p) => `<li>${avatarHTML(p)}${lvlBadge(p)}<span class="name">${escapeHtml(p.name)} <span class="mute">${p.rating}</span></span><span class="mute">${p.status}</span>${invite && p.status === 'online' ? `<button data-invite="${escapeHtml(p.name)}">Invite</button>` : ''}</li>`).join('')
     : '<li class="mute">Nobody else online right now</li>';
   for (const b of el.querySelectorAll('[data-invite]')) b.onclick = () => net.send({ t: 'lobby:invite', name: b.dataset.invite });
 }
@@ -157,7 +166,7 @@ function renderLobby(l) {
   $('btn-ready').textContent = mine?.ready ? 'Not ready' : 'Ready';
   $('btn-ready').classList.toggle('hidden', host);
   $('lobby-members').innerHTML = l.members.map((m) => `
-    <li>${avatarHTML(m)}<span class="name">${m.host ? '👑 ' : ''}${escapeHtml(m.name || '…')} <span class="mute">${m.rating ?? ''}</span></span>
+    <li>${avatarHTML(m)}${lvlBadge(m)}<span class="name">${m.host ? '👑 ' : ''}${escapeHtml(m.name || '…')} <span class="mute">${m.rating ?? ''}</span></span>
     <span class="${m.ready ? 'tag-ready' : 'tag-wait'}">${m.ready ? 'ready' : 'waiting'}</span><span class="ping">${m.ping != null ? m.ping + ' ms' : ''}</span>
     ${host && m.id !== me ? `<button class="ghost" data-kick="${m.id}">✕</button>` : ''}</li>`).join('');
   for (const b of document.querySelectorAll('[data-kick]')) b.onclick = () => net.send({ t: 'lobby:kick', id: b.dataset.kick });
@@ -237,9 +246,47 @@ $('look-save').onclick = () => {
   net.send({ t: 'me:look', color: look.color, face: look.face });
   closeLook();
 };
+// ---------------- runes ----------------
+const runePick = { hider: null, seeker: null };
+const runesOpen = () => !$('runes').classList.contains('hidden');
+function openRunes() {
+  Object.assign(runePick, validRunes(state.user.runes, state.user.level ?? 1));
+  $('runes').classList.remove('hidden');
+  renderRunes();
+}
+const closeRunes = () => $('runes').classList.add('hidden');
+function runeCard(k, sel, level) {
+  const r = RUNES[k];
+  const open = runeUnlocked(k, level);
+  return `<button class="rune ${sel ? 'sel' : ''} ${open ? '' : 'locked'}" data-rune="${k}" ${open ? '' : 'disabled'}>
+    <span class="ri" aria-hidden="true">${r.icon}</span>
+    <span><b>${r.name}</b><span class="tagline">${r.type === 'active' ? `active · F · ${r.cooldown} s` : 'passive'}${open ? '' : ` · 🔒 level ${r.level}`}</span>
+    <p>${r.effect}</p><p class="cost">− ${r.cost}</p></span></button>`;
+}
+function renderRunes() {
+  const u = state.user, level = u.level ?? 1;
+  $('runes-level').innerHTML = `<span class="lvl">${level}</span><span class="xpbar"><span style="width:${xpPct(u)}%"></span></span><span class="mute">${levelText(u)}</span>`;
+  for (const side of ['hider', 'seeker']) {
+    $(`runes-${side}`).innerHTML = runesFor(side).map((k) => runeCard(k, runePick[side] === k, level)).join('');
+  }
+  for (const b of $('runes').querySelectorAll('[data-rune]')) b.onclick = () => { runePick[RUNES[b.dataset.rune].side] = b.dataset.rune; renderRunes(); };
+}
+$('me-level').onclick = openRunes;
+$('btn-runes').onclick = openRunes;
+$('runes-close').onclick = closeRunes;
+$('runes-cancel').onclick = closeRunes;
+$('runes').onclick = (e) => { if (e.target.id === 'runes') closeRunes(); };
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && runesOpen()) closeRunes(); });
+$('runes-save').onclick = () => {
+  net.send({ t: 'me:runes', hider: runePick.hider, seeker: runePick.seeker });
+  closeRunes();
+  toast(`Runes saved: ${RUNES[runePick.hider].icon} ${RUNES[runePick.hider].name} and ${RUNES[runePick.seeker].icon} ${RUNES[runePick.seeker].name}`);
+};
+
 net.on('me', (m) => {
   state.user = { ...state.user, ...m.user };
   renderMe();
+  if (runesOpen()) renderRunes();
   if (state.lobby) renderLobby(state.lobby);
 });
 
@@ -296,6 +343,18 @@ function renderGuide() {
       <p class="mute">⚡ Every catch refills your stamina and makes you ${Math.round((CATCH_REWARD.speedMul - 1) * 100)} % faster for ${CATCH_REWARD.boost} s.</p>
     </section>
     <section>
+      <h3>🔮 Runes and levels</h3>
+      <ul class="g-list">
+        <li>Pick one <b>hider rune</b> and one <b>seeker rune</b> (🔮 Runes next to your name, or in the lobby). The hider rune works while you hide, the seeker rune while you seek, also after you are caught.</li>
+        <li>Passive runes always work. Active runes are used with <kbd>F</kbd> and have a cooldown. Every rune also has a cost.</li>
+        <li>You earn <b>XP in ranked games</b> (more for playing well and winning, none for leaving). Every level up to level ${MAX_LEVEL} unlocks a new rune. Everyone can see your runes on the scoreboard (<kbd>Tab</kbd>).</li>
+      </ul>
+      ${['hider', 'seeker'].map((side) => `<h3 style="margin-top:10px">${side === 'hider' ? '🫣 Hider runes' : '🔦 Seeker runes'}</h3>` + runesFor(side).map((k) => {
+        const r = RUNES[k];
+        return `<div class="g-item"><div class="g-icon" aria-hidden="true">${r.icon}</div><div><div class="g-name">${r.name} <span class="g-fact">level ${r.level}</span><span class="g-fact">${r.type === 'active' ? `F · ${r.cooldown} s cooldown` : 'passive'}</span></div><p>${r.effect}</p><p class="mute">− ${r.cost}</p></div></div>`;
+      }).join('')).join('')}
+    </section>
+    <section>
       <h3>Controls</h3>
       <ul class="g-keys">
         <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move</li>
@@ -303,6 +362,7 @@ function renderGuide() {
         <li><kbd>Space</kbd> sprint: fast, loud, uses stamina</li>
         <li><kbd>E</kbd> / left click: use item</li>
         <li><kbd>Q</kbd> hiders: build a barricade where you aim</li>
+        <li><kbd>F</kbd> use your active rune</li>
         <li><kbd>I</kbd> item info</li>
         <li>Right click: mark a spot for your seeker team</li>
         <li><kbd>1</kbd>–<kbd>8</kbd> quick chat</li>
@@ -432,6 +492,15 @@ net.on('roundEnd', (m) => {
     const info = state.game?.roster.get(r.id);
     return `<tr><td>${avatarHTML(info)} ${escapeHtml(r.name)}</td><td>${r.startRole === 'seeker' ? '🔦 seeker' : '🫣 hider'}</td><td>${r.caught ? 'caught' : r.startRole === 'hider' ? 'survived' : ''}</td><td class="num">${r.catches}</td>${m.ranked ? `<td class="num ${r.delta >= 0 ? 'up' : 'down'}">${r.delta >= 0 ? '+' : ''}${r.delta}</td>` : ''}</tr>`;
   });
+  const xpBox = $('results-xp');
+  xpBox.classList.toggle('hidden', !(m.ranked && me));
+  if (m.ranked && me) {
+    Object.assign(state.user, { level: me.level, xpInto: me.xpInto, xpNeed: me.xpNeed });
+    const up = me.level > me.levelBefore;
+    xpBox.innerHTML = `<div class="row1"><span class="lvl">${me.level}</span><span class="xpbar"><span style="width:${xpPct(me)}%"></span></span><b>+${me.xp} XP</b>${up ? `<span class="levelup">🎉 Level ${me.level}!</span>` : `<span class="mute">${me.level >= MAX_LEVEL ? 'max level' : `${me.xpInto} / ${me.xpNeed}`}</span>`}</div>` +
+      (me.unlocked?.length ? `<div>New rune${me.unlocked.length > 1 ? 's' : ''}: ${me.unlocked.map((k) => `${RUNES[k].icon} <b>${RUNES[k].name}</b> <span class="mute">(${RUNES[k].side}: ${RUNES[k].effect})</span>`).join(', ')} <button class="ghost" id="results-runes">🔮 Pick runes</button></div>` : '');
+    if (me.unlocked?.length) $('results-runes').onclick = openRunes;
+  }
   $('results-table').innerHTML = `<tr><th>Player</th><th>Started as</th><th></th><th class="num">Catches</th>${m.ranked ? '<th class="num">Rating</th>' : ''}</tr>${rows.join('')}`;
   $('results-again').classList.toggle('hidden', !m.ranked);
   $('results-again').textContent = state.lobby ? 'Back to group' : 'Play again';

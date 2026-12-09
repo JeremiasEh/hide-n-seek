@@ -66,8 +66,21 @@ export async function collectStats({ repos, scheduler, personas }) {
       if (p.win) bands[band][side].wins++;
     }
   }
+  // Runes: how often each one is played in its role (the rune of the side a player started on) and its win rate
+  const runes = {};
+  for (const m of ranked) {
+    if (m.synthetic) continue;
+    for (const p of m.players) {
+      const k = p.runes?.[p.startRole];
+      if (!k) continue;
+      runes[k] ??= { games: 0, wins: 0 };
+      runes[k].games++;
+      if (p.win) runes[k].wins++;
+    }
+  }
   return {
     now: Date.now(),
+    runeStats: runes,
     training: scheduler ? scheduler.status() : { state: 'disabled' },
     generations: gens.reverse().map((g) => ({ gen: g.gen, at: g.at, mean: g.fitnessMean, max: g.fitnessMax, min: g.fitnessMin, ms: g.ms })),
     imitation: imit.reverse().map((g) => ({ gen: g.gen, at: g.at, loss: g.loss, n: g.n })),

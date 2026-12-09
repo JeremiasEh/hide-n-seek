@@ -2,6 +2,7 @@
 import { GameMap, pickBarricadeTile, tileDist2 } from '/shared/map.js';
 import { stepMovement } from '/shared/physics.js';
 import { DT, ITEMS, QUICK_CHAT, BARRICADE, PLAYER_RADIUS } from '/shared/constants.js';
+import { RUNES } from '/shared/runes.js';
 import { Renderer } from './render.js';
 import { sfx } from './audio.js';
 import { avatarHTML } from './faces.js';
@@ -64,6 +65,7 @@ export class GameView {
       } else if (k === 'escape') this.toggleMenu();
       else if (k === 'e') this.useItem();
       else if (k === 'q' && !e.repeat) this.buildBarricade();
+      else if (k === 'f' && !e.repeat) this.useRune();
       else if (k === 'i' && !e.repeat) this.toggleItemInfo();
       else if (/^[1-8]$/.test(k)) this.net.send({ t: 'chat', i: +k - 1 });
       this.keys.add(k);
@@ -125,9 +127,22 @@ export class GameView {
     sfx.use();
   }
 
+  barricadeCost() {
+    return this.snap?.you.rune === 'carpenter' ? RUNES.carpenter.n.cost : BARRICADE.cost;
+  }
+
   canBarricade() {
     const you = this.snap?.you;
-    return !!you && you.role === 'hider' && this.snap.phase === 'play' && !you.barricadeUp && you.barricadeCd <= 0 && you.stamina >= BARRICADE.cost;
+    return !!you && you.role === 'hider' && this.snap.phase === 'play' && !you.barricadeUp && you.barricadeCd <= 0 && you.stamina >= this.barricadeCost();
+  }
+
+  useRune() {
+    const you = this.snap?.you;
+    const def = RUNES[you?.rune];
+    if (!def || def.type !== 'active' || you.runeCd > 0 || this.snap.phase !== 'play') return;
+    const w = this.renderer.toWorld(this.mouse.x, this.mouse.y);
+    this.net.send({ t: 'rune', x: w.x, y: w.y });
+    sfx.use();
   }
 
   // The tile a barricade would go on right now (same rule as the server, with the players this client can see).
@@ -184,7 +199,7 @@ export class GameView {
     const you = snap.you;
     // reconcile prediction
     const before = this.pred ? { x: this.pred.x, y: this.pred.y } : null;
-    this.pred = { x: you.x, y: you.y, stamina: you.stamina, slowLeft: you.slowLeft, boostLeft: you.boostLeft, lastMode: you.mode, frozen: you.frozen };
+    this.pred = { x: you.x, y: you.y, stamina: you.stamina, slowLeft: you.slowLeft, boostLeft: you.boostLeft, pounceLeft: you.pounceLeft, mods: you.mods, lastMode: you.mode, frozen: you.frozen };
     this.pending = this.pending.filter((i) => i.seq > you.seq);
     for (const i of this.pending) stepMovement(this.map, this.pred, i, DT);
     if (before) {
@@ -248,7 +263,11 @@ export class GameView {
     slot.classList.toggle('has', !!you.item);
     this.updateItemInfo(you.item);
     $('hud-stamina').style.width = `${you.stamina}%`;
+    this.updateRuneSlot(you);
     const eff = [];
+    if (you.watched != null) eff.push('<span class="warn">👁️ A flashlight is on you!</span>');
+    if (you.pounceWind > 0) eff.push('🐆 …');
+    if (you.mirror) eff.push(`🪞 copy ${Math.ceil(you.mirror.left)}s`);
     if (you.softLeft > 0) eff.push(`🥿 ${Math.ceil(you.softLeft)}s`);
     if (you.calmLeft > 0) eff.push(`💤 ${Math.ceil(you.calmLeft)}s`);
     if (you.wideLeft > 0) eff.push(`🔦 ${Math.ceil(you.wideLeft)}s`);
@@ -257,13 +276,29 @@ export class GameView {
     if (you.role === 'hider' && s.phase === 'play') {
       if (you.barricadeUp) eff.push('🧱 standing');
       else if (you.barricadeCd > 0) eff.push(`🧱 ${Math.ceil(you.barricadeCd)}s`);
-      else if (you.stamina < BARRICADE.cost) eff.push('<span class="dim">🧱 needs stamina</span>');
+      else if (you.stamina < this.barricadeCost()) eff.push('<span class="dim">🧱 needs stamina</span>');
       else eff.push('🧱 Q: barricade');
     }
     if (you.stamina < 10 && this.keys.has('shift')) eff.push(`<span class="warn">too tired to sneak</span>`);
     if (you.role === 'hider' && you.heartbeatIn !== null && you.heartbeatIn < 8) eff.push(`<span class="warn">♥ pulses in ${Math.ceil(you.heartbeatIn)}s, move!</span>`);
     $('hud-effects').innerHTML = eff.map((e) => (e.startsWith('<') ? e : `<span>${e}</span>`)).join('');
     $('hud-heart').classList.toggle('off', you.role !== 'hider');
+  }
+
+  updateRuneSlot(you) {
+    const el = $('hud-rune');
+    const def = RUNES[you.rune];
+    el.classList.toggle('hidden', !def);
+    if (!def) return;
+    const active = def.type === 'active';
+    const cd = Math.ceil(you.runeCd || 0);
+    const used = (you.rune === 'secondwind' && you.secondWindUsed) || (you.rune === 'slippery' && you.slipUsed);
+    const key = `${you.rune}|${cd}|${used}`;
+    if (el.dataset.key === key) return;
+    el.dataset.key = key;
+    el.classList.toggle('cooldown', cd > 0 || used);
+    el.innerHTML = `<span class="ri">${def.icon}</span>${active ? `<span class="rk">${cd > 0 ? cd : 'F'}</span>` : used ? '<span class="rk">✓</span>' : ''}`;
+    el.title = `${def.name} (${active ? `F · ${def.cooldown} s cooldown` : 'passive'}): ${def.effect} Cost: ${def.cost}`;
   }
 
   // Item explanation above the slot: the full card right after a pickup (longer the first time you ever get
@@ -334,6 +369,16 @@ export class GameView {
       case 'trap':
         this.feed(`${this.name(ev.id)} stepped on a noise trap`);
         break;
+      case 'slipped':
+        this.feed(`${this.name(ev.id)} slipped away from ${this.name(ev.by)}! 🐍`);
+        break;
+      case 'mirrorPopped':
+        this.feed(ev.id === this.myId ? 'That was a Mirror Image! 🪞' : ev.owner === this.myId ? `${this.name(ev.id)} popped your Mirror Image` : `${this.name(ev.id)} popped a Mirror Image`);
+        break;
+      case 'chilled':
+        if (ev.id === this.myId) this.feed(`🧊 ${this.name(ev.by)} chilled you!`);
+        else if (ev.by === this.myId) this.feed(`🧊 You chilled ${this.name(ev.id)}`);
+        break;
       case 'barricadeBroken':
         this.feed(ev.owner === this.myId ? `${this.name(ev.id)} broke through your barricade!` : `${this.name(ev.id)} broke through a barricade`);
         break;
@@ -374,11 +419,12 @@ export class GameView {
   }
 
   renderScoreboard() {
+    const runeIcon = (k) => (RUNES[k] ? `<span class="rune-ic" title="${RUNES[k].name}: ${escapeHtml(RUNES[k].effect)}">${RUNES[k].icon}</span>` : '');
     const rows = [...this.roster.values()].map((r) => {
       const ping = this.pings[r.id];
-      return `<tr><td>${avatarHTML(r)} ${escapeHtml(r.name)}${this.away.has(r.id) ? ' ⚡' : ''}</td><td class="num">${r.rating}</td><td class="num">${ping != null ? ping + ' ms' : '–'}</td></tr>`;
+      return `<tr><td>${avatarHTML(r)} ${escapeHtml(r.name)}${this.away.has(r.id) ? ' ⚡' : ''}</td><td class="num"><span class="lvl">${r.level ?? 1}</span></td><td>${runeIcon(r.runes?.hider)} ${runeIcon(r.runes?.seeker)}</td><td class="num">${r.rating}</td><td class="num">${ping != null ? ping + ' ms' : '–'}</td></tr>`;
     });
-    $('score-table').innerHTML = `<tr><th>Player</th><th class="num">Rating</th><th class="num">Ping</th></tr>${rows.join('')}`;
+    $('score-table').innerHTML = `<tr><th>Player</th><th class="num">Level</th><th>Runes 🫣 🔦</th><th class="num">Rating</th><th class="num">Ping</th></tr>${rows.join('')}`;
   }
 
   frame(t) {

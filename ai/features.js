@@ -157,7 +157,7 @@ export class Perception {
     g[0] = me.role === 'seeker' ? 1 : 0;
     g[1] = obs.timeLeft / 300;
     g[2] = obs.phase === 'headstart' ? 1 : 0;
-    g[3] = me.stamina / 100;
+    g[3] = me.stamina / (me.mods?.staminaMax ?? 100); // relative to this player's max (runes change it)
     g[4] = me.item ? 1 : 0;
     if (me.item) g[5 + ITEM_KEYS.indexOf(me.item)] = 1; // 5..12
     g[13] = Math.min(1.5, me.still / 20);

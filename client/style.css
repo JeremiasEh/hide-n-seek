@@ -167,3 +167,32 @@ button.ranked-group { border-color: rgba(255,209,102,.5); }
   .bars { width: 130px; }
   .hint-keys { display: none; }
 }
+
+/* levels & runes */
+.lvl { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 99px; background: #2a2340; border: 1px solid #4a3d73; color: #cdb8ff; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.level-btn { display: flex; align-items: center; gap: 8px; padding: 4px 10px; }
+.xpbar { display: inline-block; width: 70px; height: 6px; border-radius: 99px; background: #0f131b; border: 1px solid var(--line); overflow: hidden; }
+.xpbar span { display: block; height: 100%; background: #a78bfa; width: 0; }
+.runes-card { width: min(860px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; display: grid; gap: 10px; }
+.runes-card h3 { margin: 0 0 8px; font-size: 15px; }
+.runes-level { display: flex; align-items: center; gap: 10px; }
+.runes-level .xpbar { width: 220px; height: 8px; }
+.runes-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 700px) { .runes-cols { grid-template-columns: 1fr; } }
+.rune-list { display: grid; gap: 6px; }
+.rune { display: grid; grid-template-columns: 36px 1fr; gap: 10px; text-align: left; padding: 8px 10px; border-radius: 10px; border: 2px solid var(--line); background: var(--panel2); }
+.rune .ri { font-size: 24px; line-height: 36px; text-align: center; }
+.rune b { font-size: 14px; }
+.rune p { margin: 2px 0 0; font-size: 12.5px; }
+.rune .cost { color: #ffb3b3; }
+.rune.sel { border-color: #a78bfa; background: #221d36; }
+.rune.locked { opacity: .45; cursor: not-allowed; }
+.rune .tagline { font-size: 11px; color: var(--mute); margin-left: 6px; }
+.rune-slot { width: 46px; height: 46px; border-radius: 12px; border: 2px solid #4a3d73; background: rgba(20,14,40,.7); display: grid; place-items: center; font-size: 22px; position: relative; }
+.rune-slot .rk { position: absolute; right: -4px; bottom: -4px; min-width: 18px; height: 18px; padding: 0 3px; border-radius: 6px; background: #4a3d73; color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; }
+.rune-slot.cooldown .ri { opacity: .35; }
+.rune-ic { font-size: 15px; }
+.results-xp { display: grid; gap: 6px; margin: 4px 0 12px; padding: 10px 12px; border-radius: 10px; background: #1b1730; border: 1px solid #3a3160; }
+.results-xp .row1 { display: flex; align-items: center; gap: 10px; }
+.results-xp .xpbar { width: 200px; height: 8px; }
+.results-xp .levelup { color: #cdb8ff; font-weight: 700; }

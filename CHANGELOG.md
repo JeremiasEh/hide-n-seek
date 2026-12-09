@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0
+- **Runes:** every player picks one hider rune and one seeker rune (🔮 *Runes* next to your name or in the lobby). The hider rune works while you hide, the seeker rune while you seek, also as a Shade. Every rune gives something and costs something. Passive runes always work, active runes use `F` with a cooldown. There are 25 runes (13 hider, 12 seeker), all listed in the Guide and in `docs/runes.md`.
+- **Levels (1–24):** ranked matches give XP (55 for finishing, up to 45 for how well you did, 25 for a win, nothing for leaving). Every level up unlocks the next rune, alternating hider and seeker. Each level takes longer, about 900 ranked games to reach level 24.
+  - Everyone starts with the basic runes 🌬️ Second Wind (hider) and 🐾 Bloodhound (seeker).
+  - Existing accounts got XP for the ranked games they had already played.
+  - Your level shows next to your name, in lobbies, on the leaderboard and on the scoreboard, which also shows everyone's runes.
+  - After a ranked match the results show your XP, level-ups and newly unlocked runes.
+- AI players have levels and runes too. They pick runes that suit their personality and use active runes on their own.
+- Admin dashboard: pick rate and win rate of every rune in ranked matches.
+
 ## 0.2.0
 - **Barricades:** every hider can block a doorway or a 1-tile-wide passage. Aim at it and press `Q`, and a dashed square shows where it will go.
   - Costs 30 stamina. You can have one standing at a time, with a 25 s cooldown after building. It falls apart after 45 s.

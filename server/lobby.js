@@ -2,6 +2,7 @@
 // and lobbies created from a saved game (resume only with the same human players).
 import { randomUUID, randomInt } from 'node:crypto';
 import { defaultFace } from '../shared/look.js';
+import { levelOf } from '../shared/levels.js';
 import { MAX_PARTY } from './matchmaker.js';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -249,7 +250,7 @@ export class LobbyManager {
     const colors = this.hub.gameColors(lobby.members.map((id) => ({ id, color: savedColor.get(id) || pres.get(id)?.user?.color })));
     const members = lobby.members.map((id) => {
       const u = pres.get(id)?.user;
-      return { id, name: u?.name, color: colors.get(id), face: u?.face || defaultFace(id), rating: u?.rating, ready: lobby.ready.has(id) || id === lobby.hostId, host: id === lobby.hostId, ping: this.hub.pingOf(id) };
+      return { id, name: u?.name, color: colors.get(id), face: u?.face || defaultFace(id), rating: u?.rating, level: levelOf(u?.xp), ready: lobby.ready.has(id) || id === lobby.hostId, host: id === lobby.hostId, ping: this.hub.pingOf(id) };
     });
     return {
       t: 'lobby:state', id: lobby.id, code: lobby.code, hostId: lobby.hostId, members, open: lobby.open,

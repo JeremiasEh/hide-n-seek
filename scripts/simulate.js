@@ -143,6 +143,14 @@ async function main() {
   // ---------- Scenario A: ranked with persona fill, disconnect + reconnect ----------
   log('Scenario A: ranked queue → persona fill → disconnect/reconnect → round end');
   const before = await Promise.all(cs.map((c) => c.me()));
+  // runes: a locked rune is refused, an unlocked one is saved and used in the match
+  cs[0].mark();
+  cs[0].send({ t: 'me:runes', hider: 'chill', seeker: 'bloodhound' });
+  const refused = await cs[0].waitMsg((m) => m.t === 'error', 5000, 'locked rune refused');
+  check(/level 24/.test(refused.message), 'locked runes cannot be picked');
+  cs[0].send({ t: 'me:runes', hider: 'secondwind', seeker: 'bloodhound' });
+  await cs[0].waitMsg((m) => m.t === 'me' && m.user.runes?.hider === 'secondwind', 5000, 'runes saved');
+  check(before.every((u) => u.level === 1 && u.xp === 0 && u.runes?.hider && u.runes?.seeker), 'new accounts start at level 1 with the basic runes');
   for (const c of cs) {
     c.mark();
     c.send({ t: 'queue:join' });
@@ -150,6 +158,7 @@ async function main() {
   const starts = await Promise.all(cs.map((c) => c.waitMsg((m) => m.t === 'game:start', 30000, 'game:start')));
   check(starts[0].ranked && starts[0].roster.length === 8, `ranked game started with 8 players (got ${starts[0].roster.length})`);
   check(new Set(starts.map((s) => s.gameId)).size === 1, 'all humans in the same game');
+  check(starts[0].roster.every((r) => r.level >= 1 && r.runes?.hider && r.runes?.seeker), 'everyone in the roster has a level and runes (humans and personas alike)');
   const gameA = starts[0].gameId;
   for (const c of cs) c.startWalking();
   await sleep(5000);
@@ -170,6 +179,8 @@ async function main() {
   const deltas = cs.map((c) => ends[0].results.find((r) => r.id === c.id).delta);
   const actual = after.map((u, i) => u.rating - before[i].rating);
   check(actual.every((d, i) => d === deltas[i]), `ratings updated by ELO (reported ${deltas.join(', ')}; applied ${actual.join(', ')})`);
+  const xps = cs.map((c) => ends[0].results.find((r) => r.id === c.id).xp);
+  check(xps.every((x) => x >= 55) && after.every((u, i) => u.xp === before[i].xp + xps[i]), `ranked XP applied (${xps.join(', ')})`);
   for (const c of cs) c.stopWalking();
 
   // ---------- Scenario B: crash + restart recovery ----------

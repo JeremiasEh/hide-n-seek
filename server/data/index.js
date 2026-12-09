@@ -3,6 +3,8 @@
 // contract (see server/data/memory/store.js) and register it in createStore().
 import { randomUUID } from 'node:crypto';
 import { defaultFace } from '../../shared/look.js';
+import { levelInfo, matchXp, XP } from '../../shared/levels.js';
+import { validRunes } from '../../shared/runes.js';
 import { MemoryStore } from './memory/store.js';
 
 export async function createStore(opts = {}) {
@@ -29,7 +31,29 @@ export const newId = () => randomUUID();
 // Fields every client may see about any account (humans and personas alike).
 export function publicUser(u) {
   if (!u) return null;
-  return { id: u._id, name: u.name, rating: u.rating, games: u.games, wins: u.wins, color: u.color, face: u.face || defaultFace(u._id), createdAt: u.createdAt };
+  return { id: u._id, name: u.name, rating: u.rating, games: u.games, wins: u.wins, color: u.color, face: u.face || defaultFace(u._id), createdAt: u.createdAt, level: levelInfo(u.xp).level };
+}
+
+// What an account sees about itself: + XP progress and its rune choice.
+export function privateUser(u) {
+  if (!u) return null;
+  const lv = levelInfo(u.xp);
+  return { ...publicUser(u), xp: lv.total, xpInto: lv.into, xpNeed: lv.need, runes: validRunes(u.runes, lv.level) };
+}
+
+// XP from earlier ranked matches, for accounts from before levels existed.
+export function retroXp(user, matches) {
+  if (user.kind === 'persona') {
+    // personas' histories are mostly synthetic: estimate from their record (~average XP per game)
+    return (user.games || 0) * matchXp({ score: 0.45 }) + (user.wins || 0) * XP.win;
+  }
+  let xp = 0;
+  for (const m of matches) {
+    if (!m.ranked) continue;
+    const line = m.players?.find((x) => x.userId === user._id);
+    if (line) xp += matchXp({ score: line.score, win: line.win, left: line.left });
+  }
+  return xp;
 }
 
 export async function createRepositories(store) {
@@ -55,7 +79,7 @@ export async function createRepositories(store) {
     store,
     users: {
       async create(doc) {
-        const u = { _id: newId(), rating: 1000, games: 0, wins: 0, createdAt: Date.now(), kind: 'human', ...doc, nameLower: doc.name.toLowerCase() };
+        const u = { _id: newId(), rating: 1000, games: 0, wins: 0, xp: 0, createdAt: Date.now(), kind: 'human', ...doc, nameLower: doc.name.toLowerCase() };
         await users.insertOne(u);
         return u;
       },
@@ -68,9 +92,18 @@ export async function createRepositories(store) {
       count: (filter = {}) => users.count(filter),
       all: (filter = {}) => users.find(filter),
       update: (id, set) => users.updateOne({ _id: id }, { $set: set }),
-      // results: [{ id, delta, win }]
+      // results: [{ id, delta, win, xp }]
       applyResults: (results) =>
-        users.bulkUpdate(results.map((r) => ({ filter: { _id: r.id }, update: { $inc: { rating: r.delta, games: 1, wins: r.win ? 1 : 0 } } }))),
+        users.bulkUpdate(results.map((r) => ({ filter: { _id: r.id }, update: { $inc: { rating: r.delta, games: 1, wins: r.win ? 1 : 0, xp: r.xp || 0 } } }))),
+      // One-time: give accounts without XP the XP of their earlier ranked matches.
+      async migrateXp() {
+        const todo = (await users.find({})).filter((u) => typeof u.xp !== 'number');
+        for (const u of todo) {
+          const ms = u.kind === 'persona' ? [] : await matches.find({ userIds: u._id });
+          await users.updateOne({ _id: u._id }, { $set: { xp: retroXp(u, ms) } });
+        }
+        return todo.length;
+      },
     },
     sessions: {
       async create(userId) {

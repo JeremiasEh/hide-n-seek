@@ -8,6 +8,9 @@ const TILE_COLORS = {
   gravel: ['#5d5d61', '#67676b'], water: ['#1e4766', '#22506f'], bush: ['#1d5a2b', '#236432'], door: ['#8a6a42', '#8a6a42'],
 };
 
+// ripple colors of rune abilities
+const RUNE_RIPPLES = { dash: '190,230,255', pop: '200,200,255', blackout: '150,120,255', chill: '140,220,255', pounce: '255,170,80', shout: '255,170,80', startle: '255,220,120', strobe: '255,255,200', slip: '140,255,180' };
+
 function hash(x, y) {
   let h = (x * 374761393 + y * 668265263) | 0;
   h = Math.imul(h ^ (h >>> 13), 1274126177);
@@ -125,7 +128,9 @@ export class Renderer {
     g.drawImage(this.mapLayer, Math.round(this.sx(0)), Math.round(this.sy(0)));
 
     // warm lamp glow on the ground
-    for (const l of this.lampPolys) {
+    const dark = new Set(snap.darkLamps || []);
+    for (const [i, l] of this.lampPolys.entries()) {
+      if (dark.has(i)) continue; // Blackout
       const grd = g.createRadialGradient(this.sx(l.x), this.sy(l.y), 0, this.sx(l.x), this.sy(l.y), l.r * px);
       grd.addColorStop(0, 'rgba(255,200,120,.28)');
       grd.addColorStop(1, 'rgba(255,200,120,0)');
@@ -145,18 +150,29 @@ export class Renderer {
 
     // flashlight cones of visible seekers (including me)
     const seekers = view.players.filter((p) => p.role === 'seeker');
-    if (me.role === 'seeker') seekers.push({ ...me, wide: snap.you.wideLeft > 0, isMe: true });
+    if (me.role === 'seeker') seekers.push({ ...me, cr: snap.you.cone?.range, ch: snap.you.cone?.half, lantern: snap.you.lantern, isMe: true });
     if (!(snap.phase === 'headstart')) {
       for (const s of seekers) {
-        const half = s.wide ? VISION.wideHalfAngle : VISION.coneHalfAngle;
-        const poly = this.map.visibilityPolygon(s.x, s.y, VISION.coneRange, s.aim, half, 64);
-        const grd = g.createRadialGradient(this.sx(s.x), this.sy(s.y), 0, this.sx(s.x), this.sy(s.y), VISION.coneRange * px);
+        const half = s.ch ?? (s.wide ? VISION.wideHalfAngle : VISION.coneHalfAngle);
+        const range = s.cr ?? VISION.coneRange;
+        const poly = this.map.visibilityPolygon(s.x, s.y, range, s.aim, half, 64);
+        const grd = g.createRadialGradient(this.sx(s.x), this.sy(s.y), 0, this.sx(s.x), this.sy(s.y), range * px);
         grd.addColorStop(0, 'rgba(255,240,190,.30)');
         grd.addColorStop(1, 'rgba(255,240,190,0)');
         g.fillStyle = grd;
         this.polyPath(g, poly);
         g.fill();
         s._poly = poly;
+        s._range = range;
+        if (s.lantern) {
+          const lg = g.createRadialGradient(this.sx(s.x), this.sy(s.y), 0, this.sx(s.x), this.sy(s.y), 2.2 * px);
+          lg.addColorStop(0, 'rgba(255,190,110,.28)');
+          lg.addColorStop(1, 'rgba(255,190,110,0)');
+          g.fillStyle = lg;
+          g.beginPath();
+          g.arc(this.sx(s.x), this.sy(s.y), 2.2 * px, 0, Math.PI * 2);
+          g.fill();
+        }
       }
     }
 
@@ -221,11 +237,33 @@ export class Renderer {
       g.setLineDash([]);
     }
 
+    // Tracker footprints (only in your own flashlight)
+    for (const f of snap.prints || []) {
+      const a = Math.max(0, 1 - f.age / f.ttl);
+      g.save();
+      g.translate(this.sx(f.x), this.sy(f.y));
+      g.rotate(f.aim + Math.PI / 2);
+      g.fillStyle = `rgba(124,196,255,${0.75 * a})`;
+      g.beginPath();
+      g.ellipse(-px * 0.09, 0, px * 0.06, px * 0.11, 0, 0, Math.PI * 2);
+      g.ellipse(px * 0.09, -px * 0.06, px * 0.06, px * 0.11, 0, 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+    }
+    // your Mirror Image copy (only you and fooled seekers see it)
+    const mir = snap.you.mirror;
+    if (mir) {
+      g.globalAlpha = 0.45;
+      this.drawPlayer({ id: me.id, x: mir.x, y: mir.y, aim: me.aim, role: 'hider' }, view);
+      g.globalAlpha = 1;
+    }
+
     // ripples (sound) – drawn above the fog: you hear through walls
     for (const r of snap.ripples) {
       const k = Math.min(1, r.age / r.ttl);
       const rad = r.r * px * (0.25 + 0.75 * Math.sqrt(k));
-      const col = r.kind === 'heart' ? '255,80,110' : r.kind === 'trap' ? '255,120,60' : r.kind === 'echo' ? '124,196,255' : r.kind === 'door' ? '255,220,150' : r.kind === 'build' || r.kind === 'break' ? '214,160,100' : '230,235,255';
+      const col = r.kind === 'heart' ? '255,80,110' : r.kind === 'trap' ? '255,120,60' : r.kind === 'echo' ? '124,196,255' : r.kind === 'door' ? '255,220,150' : r.kind === 'build' || r.kind === 'break' ? '214,160,100'
+        : r.kind === 'sneak' ? '160,200,255' : RUNE_RIPPLES[r.kind] || '230,235,255';
       g.strokeStyle = `rgba(${col},${(1 - k) * 0.9})`;
       g.lineWidth = r.kind === 'heart' ? 3 : 2;
       g.beginPath();
@@ -262,6 +300,18 @@ export class Renderer {
     // players
     const all = [...view.players, { ...me, isMe: true }];
     for (const p of all) this.drawPlayer(p, view);
+
+    // Sixth Sense: a flashlight is on you → red glow on the side it comes from
+    if (snap.you.watched != null) {
+      const a = snap.you.watched;
+      const cx = W / 2 + Math.cos(a) * W * 0.46, cy = H / 2 + Math.sin(a) * H * 0.44;
+      const grd = g.createRadialGradient(cx, cy, 0, cx, cy, Math.min(W, H) * 0.35);
+      const pulse = 0.35 + 0.2 * Math.sin(view.now / 120);
+      grd.addColorStop(0, `rgba(255,80,110,${pulse})`);
+      grd.addColorStop(1, 'rgba(255,80,110,0)');
+      g.fillStyle = grd;
+      g.fillRect(0, 0, W, H);
+    }
   }
 
   drawBarricade(b) {
@@ -324,12 +374,15 @@ export class Renderer {
         f.fill();
       };
       if (me.role === 'hider') {
-        cut(this.map.visibilityPolygon(me.x, me.y, VISION.hiderRadius, 0, Math.PI, 90), me.x, me.y, VISION.hiderRadius);
+        const vr = snap.you.vision ?? VISION.hiderRadius;
+        cut(this.map.visibilityPolygon(me.x, me.y, vr, 0, Math.PI, 90), me.x, me.y, vr);
       } else {
-        for (const s of seekers) if (s.isMe && s._poly) cut(s._poly, s.x, s.y, VISION.coneRange);
+        for (const s of seekers) if (s.isMe && s._poly) cut(s._poly, s.x, s.y, s._range);
+        if (snap.you.lantern) cut(this.map.visibilityPolygon(me.x, me.y, 2.2, 0, Math.PI, 48), me.x, me.y, 2.2, 0.8);
       }
       cut(this.map.visibilityPolygon(me.x, me.y, VISION.ambient + 0.6, 0, Math.PI, 48), me.x, me.y, VISION.ambient + 0.6);
-      for (const l of this.lampPolys) cut(l.poly, l.x, l.y, l.r, 0.55);
+      const dark = new Set(snap.darkLamps || []);
+      for (const [i, l] of this.lampPolys.entries()) if (!dark.has(i)) cut(l.poly, l.x, l.y, l.r, 0.55);
       for (const fl of snap.flares) cut(this.map.visibilityPolygon(fl.x, fl.y, fl.r, 0, Math.PI, 64), fl.x, fl.y, fl.r, 0.85);
     }
     f.globalCompositeOperation = 'source-over';

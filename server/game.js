@@ -6,6 +6,17 @@ import {
   PLAYER_RADIUS, BARRICADE, CATCH_REWARD } from '../shared/constants.js';
 import { stepMovement } from '../shared/physics.js';
 import { pickBarricadeTile, tileDist2 } from '../shared/map.js';
+import { RUNES, activeRune, seekerCone } from '../shared/runes.js';
+
+// Per-player fields added with runes (also filled in for snapshots from older versions).
+const RUNE_FIELDS = { runeCd: 0, secondWindUsed: false, slipUsed: false, graceLeft: 0, pounceWind: 0, pounceLeft: 0, strobeLeft: 0, idleTime: 0, printCd: 0 };
+
+function angleDiff(a, b) {
+  let d = a - b;
+  while (d > Math.PI) d -= 2 * Math.PI;
+  while (d < -Math.PI) d += 2 * Math.PI;
+  return Math.abs(d);
+}
 
 const dist2 = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 
@@ -20,7 +31,7 @@ function clampToRange(from, x, y, range) {
 export class Game {
   /**
    * @param {import('../shared/map.js').GameMap} map
-   * @param {object} opts { id, playerIds, seekerIds, roundSeconds, headstart }
+   * @param {object} opts { id, playerIds, seekerIds, roundSeconds, headstart, runes: { [id]: { hider, seeker } } }
    */
   constructor(map, opts) {
     this.map = map.withOverlay(); // barricades of this game
@@ -31,9 +42,12 @@ export class Game {
       this.state = opts.state;
       // snapshots from before barricades existed
       this.state.barricades ??= [];
+      for (const k of ['mirrors', 'darkLamps', 'prints']) this.state[k] ??= [];
       for (const p of Object.values(this.state.players)) {
         p.barricadeCd ??= 0;
         p.boostLeft ??= 0;
+        p.runes ??= {};
+        for (const [k, v] of Object.entries(RUNE_FIELDS)) p[k] ??= v;
       }
       this.map.setBarricades(this.state.barricades);
       return;
@@ -53,7 +67,10 @@ export class Game {
         slowLeft: 0, softLeft: 0, calmLeft: 0, wideLeft: 0, barricadeCd: 0, boostLeft: 0,
         anchorX: sp.x, anchorY: sp.y, stillTime: 0, heartCd: 0, finalCd: 0, noiseCd: 0,
         tileKey: -1, lastSeq: 0,
+        runes: { ...(opts.runes?.[id] || {}) }, ...RUNE_FIELDS,
       };
+      players[id].mods = this.modsFor(players[id], players);
+      players[id].stamina = players[id].mods.staminaMax;
     }
     this.state = {
       id: opts.id,
@@ -76,6 +93,9 @@ export class Game {
       markers: [],
       echoes: [],
       barricades: [],
+      mirrors: [], // Mirror Image copies
+      darkLamps: [], // Blackout: { i: lamp index, left }
+      prints: [], // Tracker footprints
       nextId: 1,
     };
   }
@@ -108,6 +128,65 @@ export class Game {
     return Object.values(this.state.players).filter((p) => p.role === 'seeker');
   }
 
+  rune(p) {
+    return activeRune(p);
+  }
+
+  // Movement/stamina modifiers from the player's current rune (see shared/physics.js).
+  modsFor(p, players = this.state.players) {
+    const m = { speed: 1, sprint: 1, sneak: 1, regen: 1, drain: 1, staminaMax: STAMINA.max, boost: CATCH_REWARD.speedMul };
+    const r = activeRune(p);
+    const n = RUNES[r]?.n;
+    switch (r) {
+      case 'secondwind': m.staminaMax = n.maxStamina; break;
+      case 'coldblood': m.regen = n.regen; break;
+      case 'lightfeet': m.sprint = n.sprint; break;
+      case 'trapsense': m.sneak = n.sneak; break;
+      case 'laststand':
+        m.staminaMax = n.maxStamina;
+        if (this.state && this.finalHush) m.speed = n.speed;
+        break;
+      case 'wrecker': m.drain = n.drain; break;
+      case 'feast':
+        m.boost = n.speedMul;
+        if (!p.catches) m.speed = n.hungry;
+        break;
+      case 'marksman': m.speed = n.speed; break;
+    }
+    if (p.role === 'seeker') {
+      const pl = RUNES.packleader.n;
+      for (const q of Object.values(players)) {
+        if (q.role === 'seeker' && activeRune(q) === 'packleader' && dist2(p, q) <= pl.range ** 2) {
+          m.speed *= pl.speed;
+          break;
+        }
+      }
+    }
+    return m;
+  }
+
+  // Lamps (minus the ones a Blackout switched off) and flares.
+  isLit(x, y) {
+    const s = this.state;
+    const dark = s.darkLamps;
+    const lamps = this.map.lamps;
+    for (let i = 0; i < lamps.length; i++) {
+      const l = lamps[i];
+      if ((x - l.x) ** 2 + (y - l.y) ** 2 <= l.r * l.r && !dark.some((d) => d.i === i)) return true;
+    }
+    for (const f of s.flares) if ((x - f.x) ** 2 + (y - f.y) ** 2 <= f.r * f.r) return true;
+    return false;
+  }
+
+  heartbeatAfter(p) {
+    const r = activeRune(p);
+    return r === 'coldblood' || r === 'chameleon' ? RUNES[r].n.stillAfter : HEARTBEAT.stillAfter;
+  }
+
+  coneOf(p) {
+    return seekerCone(activeRune(p), p);
+  }
+
   setInput(id, input) {
     if (!this.state.players[id]) return;
     this.inputs.set(id, input);
@@ -118,7 +197,8 @@ export class Game {
   }
 
   addRipple(x, y, r, kind, src, by) {
-    this.state.ripples.push({ id: this.state.nextId++, x, y, r, age: 0, ttl: RIPPLE_TTL, kind, src, by });
+    // hider ripples are kept twice as long for seekers with Bloodhound (others only see them for RIPPLE_TTL)
+    this.state.ripples.push({ id: this.state.nextId++, x, y, r, age: 0, ttl: RIPPLE_TTL, keep: src === 'hider' ? RIPPLE_TTL * RUNES.bloodhound.n.ttl : RIPPLE_TTL, kind, src, by });
   }
 
   step(dt = DT) {
@@ -134,11 +214,11 @@ export class Game {
     }
 
     // timers & ephemeral objects
-    for (const list of ['ripples', 'smokes', 'flares', 'markers', 'echoes', 'traps']) {
+    for (const list of ['ripples', 'smokes', 'flares', 'markers', 'echoes', 'traps', 'mirrors', 'darkLamps', 'prints']) {
       s[list] = s[list].filter((o) => {
         if ('ttl' in o) {
           o.age += dt;
-          return o.age < o.ttl;
+          return o.age < (o.keep ?? o.ttl);
         }
         o.left -= dt;
         return o.left > 0;
@@ -154,13 +234,29 @@ export class Game {
 
     // movement + noise
     for (const p of Object.values(s.players)) {
-      for (const k of ['slowLeft', 'softLeft', 'calmLeft', 'wideLeft', 'barricadeCd', 'boostLeft']) if (p[k] > 0) p[k] = Math.max(0, p[k] - dt);
+      for (const k of ['slowLeft', 'softLeft', 'calmLeft', 'wideLeft', 'barricadeCd', 'boostLeft', 'runeCd', 'graceLeft', 'pounceLeft', 'strobeLeft']) if (p[k] > 0) p[k] = Math.max(0, p[k] - dt);
+      if (p.pounceWind > 0) {
+        p.pounceWind -= dt;
+        if (p.pounceWind <= 1e-9) {
+          p.pounceWind = 0;
+          p.pounceLeft = RUNES.pounce.n.duration;
+        }
+      }
+      p.mods = this.modsFor(p);
+      if (p.stamina > p.mods.staminaMax) p.stamina = p.mods.staminaMax;
       const input = this.inputs.get(p.id) || { dx: 0, dy: 0, mode: 'walk' };
       if (Number.isFinite(input.aim)) p.aim = input.aim;
       if (input.seq) p.lastSeq = input.seq;
       p.frozen = p.role === 'seeker' && s.phase === 'headstart';
       p.mode = stepMovement(this.map, p, input, dt);
+      p.idleTime = p.mode === 'idle' ? p.idleTime + dt : 0;
+      if (activeRune(p) === 'secondwind' && !p.secondWindUsed && p.stamina <= 0 && s.phase === 'play') {
+        p.secondWindUsed = true;
+        p.stamina = RUNES.secondwind.n.refill;
+        this.events.push({ type: 'secondWind', id: p.id });
+      }
       this.noise(p, dt);
+      this.footprints(p, dt);
     }
 
     // actions (item use, markers)
@@ -173,6 +269,7 @@ export class Game {
       this.pickups();
       this.trapsCheck();
       this.heartbeats(dt);
+      this.mirrorsCheck();
       this.catches();
       this.checkEnd();
     } else {
@@ -194,12 +291,27 @@ export class Game {
     }
     if (p.mode === 'idle' || p.frozen) return;
     if (p.mode === 'sprint' && p.softLeft > 0) return;
-    const loud = NOISE_BASE[p.mode] * (tile.noiseMul ?? 1) + (tile.noiseAdd ?? 0) * (p.mode === 'sneak' ? 0.6 : 1);
-    if (loud >= NOISE_MIN && p.noiseCd <= 0) {
+    let loud = NOISE_BASE[p.mode] * (tile.noiseMul ?? 1) + (tile.noiseAdd ?? 0) * (p.mode === 'sneak' ? 0.6 : 1);
+    if (p.mode === 'walk' && activeRune(p) === 'lightfeet') loud *= RUNES.lightfeet.n.walkNoise;
+    if (p.noiseCd > 0) return;
+    if (loud >= NOISE_MIN) {
       this.addRipple(p.x, p.y, loud, 'step', p.role, p.id);
       p.noiseCd = NOISE_INTERVAL;
+    } else if (p.role === 'hider' && p.mode === 'sneak' && s.phase === 'play' && this.seekers().some((k) => activeRune(k) === 'keenears')) {
+      this.addRipple(p.x, p.y, RUNES.keenears.n.noise, 'sneak', 'hider', p.id); // only Keen Ears seekers see these
+      p.noiseCd = NOISE_INTERVAL;
     }
-    if (s.phase === 'headstart') return;
+  }
+
+  // Tracker: moving hiders leave footprints (only recorded while a seeker with Tracker is in the game).
+  footprints(p, dt) {
+    const s = this.state;
+    if (p.role !== 'hider' || s.phase !== 'play' || p.mode === 'idle') return;
+    p.printCd -= dt;
+    if (p.printCd > 0) return;
+    if (!this.seekers().some((k) => activeRune(k) === 'tracker')) return;
+    s.prints.push({ x: p.x, y: p.y, aim: Math.atan2(Math.sin(p.aim), Math.cos(p.aim)), age: 0, ttl: RUNES.tracker.n.ttl, by: p.id });
+    p.printCd = RUNES.tracker.n.every;
   }
 
   applyAction(a) {
@@ -214,6 +326,10 @@ export class Game {
     }
     if (a.type === 'barricade') {
       this.buildBarricade(p, a);
+      return;
+    }
+    if (a.type === 'rune') {
+      this.useRune(p, a);
       return;
     }
     if (a.type !== 'use' || !p.item || p.frozen) return;
@@ -266,10 +382,117 @@ export class Game {
     this.events.push({ type: 'use', id: p.id, item });
   }
 
+  // Active runes (F). a: { x, y } aim point (Dash without movement goes that way).
+  useRune(p, a) {
+    const s = this.state;
+    const key = activeRune(p);
+    const def = RUNES[key];
+    if (!def || def.type !== 'active' || p.runeCd > 0 || s.phase !== 'play' || p.frozen) return;
+    const n = def.n;
+    switch (key) {
+      case 'dash': {
+        const inp = this.inputs.get(p.id) || {};
+        let dx = +inp.dx || 0, dy = +inp.dy || 0;
+        if (Math.hypot(dx, dy) < 0.01) {
+          const ax = Number.isFinite(a.x) ? a.x - p.x : Math.cos(p.aim), ay = Number.isFinite(a.y) ? a.y - p.y : Math.sin(p.aim);
+          dx = ax;
+          dy = ay;
+        }
+        const len = Math.hypot(dx, dy) || 1;
+        const to = this.map.move(p.x, p.y, (dx / len) * n.distance, (dy / len) * n.distance);
+        p.x = to.x;
+        p.y = to.y;
+        this.addRipple(p.x, p.y, n.noise, 'dash', 'hider', p.id);
+        break;
+      }
+      case 'mirror':
+        s.mirrors = s.mirrors.filter((m) => m.owner !== p.id);
+        s.mirrors.push({ id: s.nextId++, owner: p.id, x: p.x, y: p.y, aim: p.aim, left: n.duration });
+        break;
+      case 'blackout': {
+        const lamps = this.map.lamps;
+        let any = false;
+        for (let i = 0; i < lamps.length; i++) {
+          if ((lamps[i].x - p.x) ** 2 + (lamps[i].y - p.y) ** 2 > n.range ** 2) continue;
+          s.darkLamps = s.darkLamps.filter((d) => d.i !== i);
+          s.darkLamps.push({ i, left: n.duration });
+          any = true;
+        }
+        if (!any) return; // nothing to switch off: keep the cooldown
+        this.addRipple(p.x, p.y, n.noise, 'blackout', 'hider', p.id);
+        break;
+      }
+      case 'chill': {
+        let target = null, best = n.range ** 2;
+        for (const k of this.seekers()) {
+          const d = dist2(k, p);
+          if (d <= best && this.map.los(p.x, p.y, k.x, k.y)) {
+            best = d;
+            target = k;
+          }
+        }
+        if (!target) return;
+        target.slowLeft = Math.max(target.slowLeft, n.slow);
+        this.addRipple(p.x, p.y, n.noise, 'chill', 'hider', p.id);
+        this.events.push({ type: 'chilled', id: target.id, by: p.id });
+        break;
+      }
+      case 'pounce':
+        p.pounceWind = n.windup;
+        this.addRipple(p.x, p.y, n.noise, 'pounce', 'seeker', p.id);
+        break;
+      case 'startle':
+        this.addRipple(p.x, p.y, n.noise, 'shout', 'seeker', p.id);
+        for (const h of this.hiders()) {
+          if (h.mode !== 'idle' && dist2(h, p) <= n.range ** 2) this.addRipple(h.x, h.y, n.hiderNoise, 'startle', 'hider', h.id);
+        }
+        break;
+      case 'strobe': {
+        p.strobeLeft = n.duration;
+        const cone = this.coneOf(p);
+        for (const h of this.hiders()) {
+          if (dist2(h, p) > cone.range ** 2) continue;
+          if (angleDiff(Math.atan2(h.y - p.y, h.x - p.x), p.aim) > cone.half) continue;
+          if (!this.map.los(p.x, p.y, h.x, h.y, { bushes: true })) continue;
+          h.slowLeft = Math.max(h.slowLeft, n.slow);
+        }
+        this.addRipple(p.x, p.y, n.noise, 'strobe', 'seeker', p.id);
+        break;
+      }
+      default:
+        return;
+    }
+    p.runeCd = def.cooldown;
+    this.events.push({ type: 'rune', id: p.id, rune: key });
+  }
+
+  // Mirror Image: a seeker touching a copy pops it (and learns it was fake). Caught owners lose theirs.
+  mirrorsCheck() {
+    const s = this.state;
+    if (!s.mirrors.length) return;
+    const seekers = this.seekers();
+    s.mirrors = s.mirrors.filter((m) => {
+      if (s.players[m.owner]?.role !== 'hider') return false;
+      for (const k of seekers) {
+        if (dist2(m, k) > this.catchReach(k) ** 2 || !this.map.los(k.x, k.y, m.x, m.y)) continue;
+        this.addRipple(m.x, m.y, 3, 'pop', 'hider', null);
+        this.events.push({ type: 'mirrorPopped', id: k.id, owner: m.owner });
+        return false;
+      }
+      return true;
+    });
+  }
+
+  catchReach(k) {
+    return activeRune(k) === 'marksman' ? RUNES.marksman.n.reach : CATCH_DISTANCE;
+  }
+
   // a: { x, y } where the hider aims. Uses that tile if possible, otherwise the closest allowed tile within reach.
   buildBarricade(p, a) {
     const s = this.state;
-    if (p.role !== 'hider' || s.phase !== 'play' || p.barricadeCd > 0 || p.stamina < BARRICADE.cost) return;
+    const carp = activeRune(p) === 'carpenter' ? RUNES.carpenter.n : null;
+    const cost = carp ? carp.cost : BARRICADE.cost;
+    if (p.role !== 'hider' || s.phase !== 'play' || p.barricadeCd > 0 || p.stamina < cost) return;
     if (s.barricades.some((b) => b.owner === p.id)) return;
     const ax = Number.isFinite(a.x) ? a.x : p.x + Math.cos(p.aim);
     const ay = Number.isFinite(a.y) ? a.y : p.y + Math.sin(p.aim);
@@ -278,12 +501,15 @@ export class Game {
       !players.some((q) => tileDist2(q.x, q.y, tx, ty) < (PLAYER_RADIUS + 0.02) ** 2) &&
       !s.pads.some((pad) => Math.floor(pad.x) === tx && Math.floor(pad.y) === ty));
     if (!spot) return;
-    const b = { id: s.nextId++, tx: spot.tx, ty: spot.ty, x: spot.tx + 0.5, y: spot.ty + 0.5, owner: p.id, left: BARRICADE.lifetime, progress: 0, noiseCd: 0 };
+    const b = {
+      id: s.nextId++, tx: spot.tx, ty: spot.ty, x: spot.tx + 0.5, y: spot.ty + 0.5, owner: p.id,
+      left: carp ? carp.lifetime : BARRICADE.lifetime, breakTime: carp ? carp.breakTime : BARRICADE.breakTime, progress: 0, noiseCd: 0,
+    };
     s.barricades.push(b);
     this.map.setBarricades(s.barricades);
-    p.stamina -= BARRICADE.cost;
+    p.stamina -= cost;
     p.barricadeCd = BARRICADE.cooldown;
-    this.addRipple(b.x, b.y, BARRICADE.buildNoise, 'build', 'hider', p.id);
+    this.addRipple(b.x, b.y, carp ? carp.buildNoise : BARRICADE.buildNoise, 'build', 'hider', p.id);
     this.events.push({ type: 'barricade', id: p.id, tx: b.tx, ty: b.ty });
   }
 
@@ -296,7 +522,7 @@ export class Game {
     s.barricades = s.barricades.filter((b) => {
       b.left -= dt;
       if (b.left <= 0) return false;
-      let pushing = 0, by = null;
+      let pushing = 0, by = null, loud = false;
       for (const k of pushers) {
         const inp = this.inputs.get(k.id);
         if (!inp) continue;
@@ -305,7 +531,9 @@ export class Game {
         if (len < 0.01 || tileDist2(k.x, k.y, b.tx, b.ty) > (PLAYER_RADIUS + 0.2) ** 2) continue;
         const ox = b.x - k.x, oy = b.y - k.y;
         if (((ix * ox + iy * oy) / len / (Math.hypot(ox, oy) || 1)) < 0.3) continue;
-        pushing++;
+        const wrecker = activeRune(k) === 'wrecker';
+        pushing += wrecker ? RUNES.wrecker.n.breakSpeed : 1;
+        if (!wrecker) loud = true;
         by = k.id;
       }
       if (!pushing) {
@@ -314,13 +542,13 @@ export class Game {
         return true;
       }
       b.progress += dt * pushing;
-      if (b.progress >= BARRICADE.breakTime) {
-        this.addRipple(b.x, b.y, BARRICADE.brokenNoise, 'break', 'seeker', by);
+      if (b.progress >= (b.breakTime ?? BARRICADE.breakTime)) {
+        this.addRipple(b.x, b.y, loud ? BARRICADE.brokenNoise : 3, 'break', 'seeker', by);
         this.events.push({ type: 'barricadeBroken', id: by, owner: b.owner });
         return false;
       }
       b.noiseCd -= dt;
-      if (b.noiseCd <= 0) {
+      if (b.noiseCd <= 0 && loud) {
         this.addRipple(b.x, b.y, BARRICADE.breakNoise, 'break', 'seeker', by);
         b.noiseCd = BARRICADE.breakNoiseEvery;
       }
@@ -334,7 +562,7 @@ export class Game {
     for (const pad of s.pads) {
       if (pad.readyIn > 0) continue;
       for (const p of Object.values(s.players)) {
-        if (p.item || p.role !== pad.side || p.frozen) continue;
+        if (p.item || p.role !== pad.side || p.frozen || activeRune(p) === 'slippery') continue;
         if (dist2(p, pad) <= ITEM_PICKUP_RADIUS ** 2) {
           p.item = pad.item;
           pad.readyIn = PAD_RESPAWN;
@@ -374,12 +602,12 @@ export class Game {
         h.finalCd -= dt;
         if (h.finalCd <= 0) {
           this.addRipple(h.x, h.y, HEARTBEAT.finalRadius, 'heart', 'hider', h.id);
-          h.finalCd = HEARTBEAT.finalInterval;
+          h.finalCd = activeRune(h) === 'laststand' ? RUNES.laststand.n.finalInterval : HEARTBEAT.finalInterval;
         }
         continue;
       }
       if (h.calmLeft > 0) continue;
-      if (h.stillTime >= HEARTBEAT.stillAfter) {
+      if (h.stillTime >= this.heartbeatAfter(h)) {
         h.heartCd -= dt;
         if (h.heartCd <= 0) {
           this.addRipple(h.x, h.y, HEARTBEAT.radius, 'heart', 'hider', h.id);
@@ -395,18 +623,32 @@ export class Game {
     const s = this.state;
     const seekers = this.seekers();
     for (const h of this.hiders()) {
+      if (h.graceLeft > 0) continue;
       for (const k of seekers) {
-        if (dist2(h, k) > CATCH_DISTANCE ** 2) continue;
+        if (dist2(h, k) > this.catchReach(k) ** 2) continue;
         if (!this.map.los(k.x, k.y, h.x, h.y)) continue;
+        if (activeRune(h) === 'slippery' && !h.slipUsed) {
+          const n = RUNES.slippery.n;
+          h.slipUsed = true;
+          h.graceLeft = n.grace;
+          h.boostLeft = Math.max(h.boostLeft, n.boost);
+          this.addRipple(h.x, h.y, n.noise, 'slip', 'hider', h.id);
+          this.events.push({ type: 'slipped', id: h.id, by: k.id });
+          break;
+        }
         h.role = 'seeker';
         h.caughtAt = s.time;
         h.caughtBy = k.id;
         h.item = null;
         h.calmLeft = 0;
         h.softLeft = 0;
+        h.boostLeft = 0;
+        h.mods = this.modsFor(h); // their seeker rune takes over
+        h.stamina = Math.min(h.stamina, h.mods.staminaMax);
         k.catches++;
-        k.stamina = STAMINA.max; // the hunter "eats": full stamina and a short burst of speed
-        k.boostLeft = CATCH_REWARD.boost;
+        k.mods = this.modsFor(k);
+        k.stamina = k.mods.staminaMax; // the hunter "eats": full stamina and a short burst of speed
+        k.boostLeft = activeRune(k) === 'feast' ? RUNES.feast.n.boost : CATCH_REWARD.boost;
         this.events.push({ type: 'caught', id: h.id, by: k.id });
         break;
       }

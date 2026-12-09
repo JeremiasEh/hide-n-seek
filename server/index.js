@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
-import { createStore, createRepositories, publicUser } from './data/index.js';
+import { createStore, createRepositories, publicUser, privateUser } from './data/index.js';
 import { register, login, userFromToken, tokenFromRequest } from './auth.js';
 import { Hub } from './hub.js';
 import { loadMap } from './maps.js';
@@ -21,6 +21,8 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 export async function createServer(opts = {}) {
   const store = opts.store || (await createStore(opts.db));
   const repos = await createRepositories(store);
+  const migrated = await repos.users.migrateXp(); // levels: XP for ranked games played before levels existed
+  if (migrated) console.log(`[levels] gave ${migrated} accounts XP for their earlier ranked games`);
   const map = loadMap('manor');
   const pool = new BrainPool(repos);
   await pool.init();
@@ -64,13 +66,13 @@ export async function createServer(opts = {}) {
         const b = await readBody(req);
         const r = await register(repos, b.name, b.password);
         if (r.error) return json(res, 400, { error: r.error });
-        return json(res, 200, { token: r.token, user: publicUser(r.user) }, { 'set-cookie': cookie(r.token) });
+        return json(res, 200, { token: r.token, user: privateUser(r.user) }, { 'set-cookie': cookie(r.token) });
       }
       if (p === '/api/login' && req.method === 'POST') {
         const b = await readBody(req);
         const r = await login(repos, b.name, b.password);
         if (r.error) return json(res, 401, { error: r.error });
-        return json(res, 200, { token: r.token, user: publicUser(r.user) }, { 'set-cookie': cookie(r.token) });
+        return json(res, 200, { token: r.token, user: privateUser(r.user) }, { 'set-cookie': cookie(r.token) });
       }
       if (p === '/api/logout' && req.method === 'POST') {
         const t = tokenFromRequest(req);
@@ -79,7 +81,7 @@ export async function createServer(opts = {}) {
       }
       if (p === '/api/me') {
         const u = await userFromToken(repos, tokenFromRequest(req));
-        return u ? json(res, 200, { user: publicUser(u) }) : json(res, 401, { error: 'not logged in' });
+        return u ? json(res, 200, { user: privateUser(u) }) : json(res, 401, { error: 'not logged in' });
       }
       if (p === '/api/leaderboard') {
         const top = await repos.users.top(50);

@@ -6,7 +6,9 @@ import { BotController } from '../botController.js';
 import { skillFromRating } from '../pool.js';
 import { generateName, generateTraits, generateHistory, generateRecentMatches } from './generator.js';
 import { chatFor, tiltAfter } from './behavior.js';
-import { publicUser } from '../../server/data/index.js';
+import { publicUser, retroXp } from '../../server/data/index.js';
+import { levelOf } from '../../shared/levels.js';
+import { RUNES, runesFor, validRunes } from '../../shared/runes.js';
 
 export const FRESH_PROBABILITY = 0.25;
 
@@ -101,7 +103,8 @@ export class PersonaManager {
     const traits = generateTraits(this.rnd, this.map);
     const rating = Math.round(targetRating + (this.rnd() - 0.5) * 80);
     const hist = generateHistory(this.rnd, rating);
-    const user = await this.repos.users.create({ name, color: traits.color, face: traits.face, rating, games: hist.games, wins: hist.wins, createdAt: hist.createdAt, kind: 'persona', pwHash: null, salt: null });
+    const xp = retroXp({ kind: 'persona', games: hist.games, wins: hist.wins }, []);
+    const user = await this.repos.users.create({ name, color: traits.color, face: traits.face, rating, games: hist.games, wins: hist.wins, xp, createdAt: hist.createdAt, kind: 'persona', pwHash: null, salt: null });
     await this.repos.personas.insert({ _id: user._id, traits, tilt: 0, createdAt: Date.now() });
     await this.repos.matches.insertMany(generateRecentMatches(this.rnd, user, 6 + Math.floor(this.rnd() * 6)).map((m, i) => ({ _id: `${user._id}-h${i}`, ...m })));
     const st = this.stateFrom({ _id: user._id, traits, tilt: 0 }, user);
@@ -164,6 +167,26 @@ export class PersonaManager {
       p.breakUntil = Date.now() + (20 + this.rnd() * 160) * 1000; // short break between matches
       if (this.rnd() < 0.3) p.online = false;
     }
+  }
+
+  // A persona's runes: its favorite among the unlocked ones for its personality (stable, changes with new unlocks).
+  runesFor(id) {
+    const p = this.personas.get(id);
+    if (!p) return validRunes(null, 1);
+    const level = levelOf(p.user.xp);
+    const t = p.traits;
+    const like = {
+      secondwind: 0.5, coldblood: t.patience, dash: t.risk, carpenter: t.itemFocus * 0.8, sixthsense: 1 - t.risk, mirror: t.tactic === 'decoy-trickster' ? 1 : 0.4,
+      lightfeet: t.tactic === 'roamer' ? 0.9 : 0.4, trapsense: 0.35, chameleon: t.tactic === 'camper' ? 1 : t.patience * 0.7, laststand: 0.5, slippery: t.risk * 0.9 + (1 - t.itemFocus) * 0.3,
+      blackout: 0.45, chill: t.aggression * 0.6,
+      bloodhound: 0.5, pounce: t.aggression, lantern: 1 - t.risk * 0.6, wrecker: 0.4, feast: t.aggression * 0.8, startle: t.tactic === 'sweeper' ? 0.9 : 0.4,
+      longbeam: t.patience * 0.8, tracker: t.tactic === 'flanker' ? 0.9 : 0.4, marksman: 0.5, strobe: t.itemFocus * 0.8, packleader: t.chattiness * 0.7, keenears: 0.45,
+    };
+    const seed = hashSeed(id);
+    const pick = (side) => runesFor(side).filter((k) => RUNES[k].level <= level)
+      .map((k) => ({ k, v: (like[k] ?? 0.4) + ((hashSeed(k + seed) % 1000) / 1000) * 0.35 }))
+      .sort((a, b) => b.v - a.v)[0].k;
+    return validRunes({ hider: pick('hider'), seeker: pick('seeker') }, level);
   }
 
   controllerFor(id, map, seed) {

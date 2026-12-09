@@ -8,6 +8,8 @@ import { ratingChanges } from './elo.js';
 import { BotController } from '../ai/botController.js';
 import { HumanRecorder } from '../ai/recorder.js';
 import { hashSeed } from '../ai/rng.js';
+import { levelInfo, matchXp } from '../shared/levels.js';
+import { runeForLevel } from '../shared/runes.js';
 
 export const RECONNECT_GRACE = 60; // seconds
 const SNAPSHOT_EVERY = 2; // seconds
@@ -48,7 +50,8 @@ export class GameSession {
       // and push their ratings.
       const inParty = new Set(parties.flatMap((p) => p.members));
       shuffled.sort((a, b) => inParty.has(a) - inParty.has(b));
-      this.game = new Game(map, { id, playerIds: ids, seekerIds: shuffled.slice(0, startingSeekers(ids.length)), roundSeconds, headstart });
+      const runes = Object.fromEntries(participants.map((x) => [x.id, x.runes || {}]));
+      this.game = new Game(map, { id, playerIds: ids, seekerIds: shuffled.slice(0, startingSeekers(ids.length)), roundSeconds, headstart, runes });
     }
     for (const part of this.p.values()) {
       if (part.kind === 'persona') part.bot = hub.personas.controllerFor(part.id, map, hashSeed(part.id + id));
@@ -65,7 +68,8 @@ export class GameSession {
   }
 
   roster() {
-    return [...this.p.values()].map((x) => ({ id: x.id, name: x.name, color: x.color, face: x.face, rating: x.rating }));
+    // runes come from the game state (a resumed game keeps the runes it started with)
+    return [...this.p.values()].map((x) => ({ id: x.id, name: x.name, color: x.color, face: x.face, rating: x.rating, level: x.level ?? 1, runes: this.game.state.players[x.id]?.runes || {} }));
   }
 
   humans() {
@@ -212,7 +216,7 @@ export class GameSession {
     g.step(DT);
     let important = false;
     for (const ev of g.events) {
-      if (ev.type === 'caught' || ev.type === 'lastHider' || ev.type === 'phase' || ev.type === 'trap' || ev.type === 'barricadeBroken') {
+      if (['caught', 'lastHider', 'phase', 'trap', 'barricadeBroken', 'slipped', 'mirrorPopped', 'chilled'].includes(ev.type)) {
         this.broadcastEvent(ev);
         this.hub.personas.onGameEvent(ev, this);
       }
@@ -251,7 +255,7 @@ export class GameSession {
       lobbyId: this.lobbyId,
       mapId: this.map.id,
       filled: this.filled,
-      participants: [...this.p.values()].map((x) => ({ id: x.id, kind: x.kind, name: x.name, color: x.color, face: x.face, rating: x.rating, games: x.games, left: x.left })),
+      participants: [...this.p.values()].map((x) => ({ id: x.id, kind: x.kind, name: x.name, color: x.color, face: x.face, rating: x.rating, games: x.games, xp: x.xp, level: x.level, left: x.left })),
       state: this.game.serialize(),
       paused: this.paused,
     };
@@ -334,20 +338,33 @@ export class GameSession {
     const results = parts.map((x) => {
       const pl = g.state.players[x.id];
       const win = !x.left && (pl.startRole === 'seeker' ? winner === 'seekers' : pl.caughtAt === null);
+      // XP: ranked only, leavers get none
+      const xp = this.ranked ? matchXp({ score: scores[x.id], win, left: x.left }) : 0;
+      const before = levelInfo(x.xp || 0), after = levelInfo((x.xp || 0) + xp);
+      const unlocked = [];
+      for (let l = before.level + 1; l <= after.level; l++) if (runeForLevel(l)) unlocked.push(runeForLevel(l));
       return {
         id: x.id, name: x.name, startRole: pl.startRole, caught: pl.caughtAt !== null, catches: pl.catches,
         score: +scores[x.id].toFixed(3), delta: deltas[x.id] ?? 0, ratingBefore: x.rating, win,
         caughtEarly: pl.caughtAt !== null && pl.caughtAt - g.state.headstart < 60,
+        xp, level: after.level, levelBefore: before.level, xpInto: after.into, xpNeed: after.need, unlocked, runes: pl.runes || {},
       };
     });
     const repos = this.hub.repos;
     try {
-      if (this.ranked) await repos.users.applyResults(results.map((r) => ({ id: r.id, delta: r.delta, win: r.win })));
+      if (this.ranked) {
+        await repos.users.applyResults(results.map((r) => ({ id: r.id, delta: r.delta, win: r.win, xp: r.xp })));
+        // keep the cached accounts of online players current (lobby lists, rune unlocks)
+        for (const r of results) {
+          const u = this.hub.presence?.get(r.id)?.user;
+          if (u) Object.assign(u, { rating: (u.rating || 0) + r.delta, games: (u.games || 0) + 1, wins: (u.wins || 0) + (r.win ? 1 : 0), xp: (u.xp || 0) + r.xp });
+        }
+      }
       await repos.matches.insert({
         _id: this.id, ranked: this.ranked, mapId: this.map.id, winner, filled: this.filled,
         userIds: parts.map((x) => x.id),
         personaIds: parts.filter((x) => x.kind === 'persona').map((x) => x.id),
-        players: results.map(({ caughtEarly, ...r }) => ({ userId: r.id, name: r.name, startRole: r.startRole, caught: r.caught, catches: r.catches, score: r.score, delta: r.delta, ratingBefore: r.ratingBefore, win: r.win, left: !!this.p.get(r.id).left })),
+        players: results.map(({ caughtEarly, ...r }) => ({ userId: r.id, name: r.name, startRole: r.startRole, caught: r.caught, catches: r.catches, score: r.score, delta: r.delta, ratingBefore: r.ratingBefore, win: r.win, left: !!this.p.get(r.id).left, xp: r.xp, runes: r.runes })),
         duration: g.state.time,
       });
       await repos.snapshots.finish(this.id, 'finished');
@@ -358,7 +375,7 @@ export class GameSession {
     } catch (e) {
       console.error('[session] persisting results failed', e);
     }
-    const msg = { t: 'roundEnd', winner, ranked: this.ranked, results: results.map(({ caughtEarly, score, ...r }) => r) };
+    const msg = { t: 'roundEnd', winner, ranked: this.ranked, results: results.map(({ caughtEarly, score, runes, ...r }) => r) };
     for (const h of this.humans()) if (h.connected) this.hub.sendTo(h.id, msg);
     await this.hub.personas.onMatchEnd(this, results);
     this.hub.onSessionEnd(this, results);

@@ -2,6 +2,7 @@
 // Bots only ever receive the same filtered observation a human client gets.
 import { DT, ITEMS, BARRICADE, PLAYER_RADIUS } from '../shared/constants.js';
 import { findPath, barricadeSpotOk } from '../shared/map.js';
+import { RUNES } from '../shared/runes.js';
 import { Perception } from './features.js';
 import { candidatePrior, modePrior, scoreCandidates, headOutputs, softmax, MODES, DEFAULT_TRAITS } from './brain.js';
 import { mulberry32, gaussian } from './rng.js';
@@ -159,7 +160,8 @@ export class BotController {
       }
     }
     // hiders on the run block the doorway/passage between them and the seeker
-    if (role === 'hider' && view.phase === 'play' && !me.barricadeUp && me.barricadeCd <= 0 && me.stamina >= BARRICADE.cost) {
+    const barricadeCost = me.rune === 'carpenter' ? RUNES.carpenter.n.cost : BARRICADE.cost;
+    if (role === 'hider' && view.phase === 'play' && !me.barricadeUp && me.barricadeCd <= 0 && me.stamina >= barricadeCost) {
       // the closest seeker seen or heard in the last few seconds
       let threat = nearestEnemy < 9 ? nearest : null;
       if (!threat) {
@@ -171,6 +173,11 @@ export class BotController {
       }
       const spot = threat && barricadeSpot(this.map, me, threat, view);
       if (spot && this.rnd() > traits.mistakeRate) actions.push({ type: 'barricade', x: spot.x, y: spot.y });
+    }
+    // active rune (F)
+    if (view.phase === 'play' && me.rune && RUNES[me.rune]?.type === 'active' && me.runeCd <= 0) {
+      const u = runePrior(me, view, p, nearest, nearestEnemy, threats, this.map);
+      if (u && this.rnd() > traits.mistakeRate * 2) actions.push({ type: 'rune', x: u.x, y: u.y });
     }
     // occasional hesitation (human-like)
     if (this.rnd() < 0.02 * (1 - traits.aggression) + this.tilt * 0.01 && !danger) this.hesitateUntil = p.time + 0.3 + this.rnd() * 0.7;
@@ -201,6 +208,35 @@ export function barricadeSpot(map, me, enemy, view) {
     }
   }
   return best;
+}
+
+// When to use an active rune. Returns { x, y } (aim point) or null.
+export function runePrior(me, view, p, nearest, nearestEnemy, threats, map) {
+  const freshThreat = threats.filter((x) => x.fresh > 0.6).sort((a, b) => Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(b.x - me.x, b.y - me.y))[0];
+  const threatD = freshThreat ? Math.hypot(freshThreat.x - me.x, freshThreat.y - me.y) : 99;
+  switch (me.rune) {
+    case 'dash': // away from a seeker that is right behind me
+      if (!nearest || nearestEnemy > 3.5) return null;
+      return { x: me.x + (me.x - nearest.x) * 3, y: me.y + (me.y - nearest.y) * 3 };
+    case 'mirror':
+      return threatD < 9 ? { x: me.x, y: me.y } : null;
+    case 'blackout': {
+      const lampNear = map.lamps.some((l) => Math.hypot(l.x - me.x, l.y - me.y) < RUNES.blackout.n.range);
+      return lampNear && threatD < 10 ? { x: me.x, y: me.y } : null;
+    }
+    case 'chill':
+      return nearest && nearestEnemy < RUNES.chill.n.range - 1 ? { x: nearest.x, y: nearest.y } : null;
+    case 'pounce':
+      return nearest && nearestEnemy < 3.5 ? { x: nearest.x, y: nearest.y } : null;
+    case 'startle': {
+      const t = p.time;
+      const fresh = [...p.ripples.values()].some((r) => t - r.t < 3 && Math.hypot(r.x - me.x, r.y - me.y) < RUNES.startle.n.range);
+      return fresh || t - p.lastInfo > 15 ? { x: me.x, y: me.y } : null;
+    }
+    case 'strobe':
+      return nearest && nearestEnemy < 9 ? { x: nearest.x, y: nearest.y } : null;
+  }
+  return null;
 }
 
 function sample(probs, rnd) {

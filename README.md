@@ -29,6 +29,7 @@ Open the page in a few browser tabs, or click **Play ranked**. If not enough peo
 | **Items** | Fixed pads with fixed, visible respawn timers, so there's no luck involved. `E` or click to use. |
 | **Seekers' team** | Right-click places a marker that only seekers can see. |
 | **Barricades** | Every hider can block a doorway or a 1-tile-wide passage: aim and press `Q` (30 stamina, one standing at a time, 25 s cooldown). It blocks movement and sight for everyone and falls apart after 45 s. Building it makes a ripple. Seekers break it by walking into it for 2 s, which makes ripples the hiders see. |
+| **Runes** | Every player picks one hider rune and one seeker rune (🔮 *Runes*). Each one gives something and costs something. Passive runes always work, active ones use `F` with a cooldown. 25 runes in all, see **[docs/runes.md](docs/runes.md)**. |
 | **Catch reward** | A seeker who catches a hider gets full stamina and 25 % more speed for 3 s. |
 
 **Hider items:** 👣 Decoy (fake ripples) · 💨 Smoke (blocks flashlights) · 🥿 Soft shoes (silent sprint) · 💤 Calm (hides your heartbeat)
@@ -38,9 +39,13 @@ Open the page in a few browser tabs, or click **Play ranked**. If not enough peo
 
 Picking up an item shows what it does (press `I` in game to see it again). The **Guide** button on the start page and in the game menu explains every item.
 
+`F` uses your active rune, and the 🔮 *Runes* button next to your name (or in the lobby) picks your runes and shows your level.
+
 Quick-chat: keys `1`–`8` in game, or the buttons in the lobby. `Tab` shows the scoreboard, `I` the item info. `Esc` opens the menu (leave, or pause in custom games).
 
 ## Ranked & ELO
+
+- **Levels:** ranked matches give XP: 55 for finishing, up to 45 for how well you did, 25 for a win, nothing for leaving. Every level up to **level 24** unlocks a new rune, and each level takes longer than the one before (level 2 after about 2 games, level 24 after about 900). Accounts from before levels existed got XP for their earlier ranked games.
 
 - Everyone starts at 1000. K = 40 for the first 10 games, 24 after that. Your opponent strength is the average rating of the side you started against.
 - Starting seekers score the share of hiders caught. Hiders who survive score 1.
@@ -78,7 +83,7 @@ Releases deploy themselves. Publishing a GitHub release builds `ghcr.io/jeremias
 ## Architecture
 
 ```
-shared/        constants, map model (collision, LOS, visibility polygons), movement physics; used by server, bots and client
+shared/        constants, runes + levels, map model (collision, LOS, visibility polygons), movement physics; used by server, bots and client
 server/
   game.js      pure deterministic simulation (serializable state → snapshots, save/resume)
   observe.js   per-player filtered view (anti wall-hack; also the bots' only input)

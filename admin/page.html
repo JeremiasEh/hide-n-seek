@@ -34,8 +34,10 @@
   <section class="card"><h2>Simulated games per hour</h2><canvas id="hourly"></canvas></section>
   <section class="card"><h2>Persona ratings</h2><canvas id="hist"></canvas></section>
   <section class="card"><h2>Win rate by rating band (matches with personas)</h2><table id="bands"></table></section>
+  <section class="card"><h2>Runes (ranked, role they started in)</h2><table id="runes"></table></section>
 </main>
-<script>
+<script type="module">
+import { RUNES } from "/shared/runes.js";
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 function chart(id, series, { band = null, dots = null, bars = false } = {}) {
   const c = document.getElementById(id), dpr = devicePixelRatio || 1;
@@ -77,6 +79,18 @@ async function refresh() {
     return `<tr><td>${b}–${+b + 199}</td><td>${pct(v.human)} <span class="mute">(${v.human.games})</span></td><td>${pct(v.persona)} <span class="mute">(${v.persona.games})</span></td></tr>`;
   });
   document.getElementById('bands').innerHTML = '<tr><th>Rating</th><th>Humans</th><th>Personas</th></tr>' + (rows.join('') || '<tr><td colspan=3 class="mute">no matches yet</td></tr>');
+  runeTable(s);
+}
+function runeTable(s) {
+  const pct = (x) => (x.games ? Math.round((x.wins / x.games) * 100) + '%' : '–');
+  const total = { hider: 0, seeker: 0 };
+  for (const [k, v] of Object.entries(s.runeStats || {})) if (RUNES[k]) total[RUNES[k].side] += v.games;
+  const rows = Object.keys(RUNES).map((k) => {
+    const v = s.runeStats?.[k] || { games: 0, wins: 0 }, r = RUNES[k];
+    const pick = total[r.side] ? Math.round((v.games / total[r.side]) * 100) + '%' : '–';
+    return `<tr><td>${r.icon} ${r.name} <span class="mute">${r.side} · L${r.level}</span></td><td>${pick}</td><td>${pct(v)} <span class="mute">(${v.games})</span></td></tr>`;
+  });
+  document.getElementById('runes').innerHTML = '<tr><th>Rune</th><th>Pick rate</th><th>Win rate</th></tr>' + rows.join('');
 }
 refresh(); setInterval(refresh, 10000);
 </script>

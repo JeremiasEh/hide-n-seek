@@ -29,7 +29,7 @@
   <section id="screen-home" class="screen">
     <header class="topbar">
       <div class="logo small">HUSH<span>.</span></div>
-      <div class="me"><button class="look-btn" id="me-look" title="Change your color and face"><img id="me-avatar" class="avatar" width="30" height="30" alt=""><span>Edit look</span></button><b id="me-name"></b><span class="rating" id="me-rating"></span><button class="ghost" id="logout">Log out</button></div>
+      <div class="me"><button class="look-btn" id="me-look" title="Change your color and face"><img id="me-avatar" class="avatar" width="30" height="30" alt=""><span>Edit look</span></button><b id="me-name"></b><span class="rating" id="me-rating"></span><button class="level-btn" id="me-level" title="Your level and runes"><span class="lvl" id="me-lvl">1</span><span class="xpbar"><span id="me-xp"></span></span><span>🔮 Runes</span></button><button class="ghost" id="logout">Log out</button></div>
     </header>
     <div class="home-grid">
       <div class="card play">
@@ -81,6 +81,7 @@
         <div class="row lobby-actions">
           <button id="btn-ready">Ready</button>
           <button id="btn-look">Change look</button>
+          <button id="btn-runes">🔮 Runes</button>
           <button id="btn-find" class="host-only">Find players</button>
           <select id="round-len" class="host-only"><option value="120">2 min</option><option value="180">3 min</option><option value="300" selected>5 min</option><option value="420">7 min</option></select>
           <button class="primary host-only" id="btn-start">Start game</button>
@@ -111,6 +112,7 @@
       <div id="hud-item-info" class="item-info hidden"></div>
       <div class="hud-bottom">
         <div class="item-slot" id="hud-item" title="E / click to use"></div>
+        <div class="rune-slot hidden" id="hud-rune"></div>
         <div class="bars">
           <div class="stamina"><div id="hud-stamina"></div></div>
           <div id="hud-effects" class="effects"></div>
@@ -118,7 +120,7 @@
         <div class="heart" id="hud-heart">♥</div>
       </div>
       <div class="hud-chat" id="hud-chat"></div>
-      <div class="hint-keys">WASD move · Shift sneak · Space sprint · E use · Q barricade (hiders) · I item info · Right-click mark · 1-8 chat · Tab scores · Esc menu</div>
+      <div class="hint-keys">WASD move · Shift sneak · Space sprint · E use · F rune · Q barricade (hiders) · I item info · Right-click mark · 1-8 chat · Tab scores · Esc menu</div>
     </div>
     <div id="scoreboard" class="overlay hidden"><div class="card"><h2>Players</h2><table id="score-table"></table></div></div>
     <div id="menu" class="overlay hidden">
@@ -141,7 +143,7 @@
         <button id="host-resume" class="host-only">Resume now</button>
       </div>
     </div>
-    <div id="results" class="overlay hidden"><div class="card results"><h2 id="results-title"></h2><table id="results-table"></table><div class="row"><button class="primary" id="results-again">Play again</button><button id="results-back">Back</button></div></div></div>
+    <div id="results" class="overlay hidden"><div class="card results"><h2 id="results-title"></h2><div id="results-xp" class="results-xp hidden"></div><table id="results-table"></table><div class="row"><button class="primary" id="results-again">Play again</button><button id="results-back">Back</button></div></div></div>
   </section>
 
   <div id="look" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="look-title">
@@ -153,6 +155,19 @@
       <h3>Face</h3>
       <div id="look-faces" class="face-grid"></div>
       <div class="row"><button class="primary" id="look-save">Save</button><button id="look-cancel">Cancel</button></div>
+    </div>
+  </div>
+
+  <div id="runes" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="runes-title">
+    <div class="card runes-card">
+      <div class="guide-head"><h2 id="runes-title">Runes</h2><button class="ghost" id="runes-close" aria-label="Close">✕</button></div>
+      <div id="runes-level" class="runes-level"></div>
+      <p class="mute">Pick one rune for each role. Your hider rune works while you hide, your seeker rune while you seek, also after you are caught. Every rune gives something and costs something. Level up in ranked games to unlock more.</p>
+      <div class="runes-cols">
+        <section><h3>🫣 Hider rune</h3><div id="runes-hider" class="rune-list"></div></section>
+        <section><h3>🔦 Seeker rune</h3><div id="runes-seeker" class="rune-list"></div></section>
+      </div>
+      <div class="row"><button class="primary" id="runes-save">Save</button><button id="runes-cancel">Cancel</button></div>
     </div>
   </div>
 

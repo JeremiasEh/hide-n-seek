@@ -1,6 +1,8 @@
 // Hub: presence, message routing, lobby/queue/session orchestration and crash recovery.
 import { QUICK_CHAT } from '../shared/constants.js';
-import { publicUser } from './data/index.js';
+import { publicUser, privateUser } from './data/index.js';
+import { levelOf } from '../shared/levels.js';
+import { validRunes, RUNES, runeUnlocked } from '../shared/runes.js';
 import { uniqueColors, isColor, isFace, defaultFace } from '../shared/look.js';
 import { LobbyManager } from './lobby.js';
 import { Matchmaker } from './matchmaker.js';
@@ -111,7 +113,7 @@ export class Hub {
     e.conns.add(conn);
     clearTimeout(e.lobbyGrace);
     e.lobbyGrace = null;
-    conn.send(JSON.stringify({ t: 'welcome', user: publicUser(user) }));
+    conn.send(JSON.stringify({ t: 'welcome', user: privateUser(user) }));
     const session = this.sessionOf.get(user._id);
     if (session && session.onConnect(user._id)) return;
     const lobby = this.lobbies.lobbyOf(user._id);
@@ -149,6 +151,7 @@ export class Hub {
       case 'use': return session?.action(uid, { type: 'use', x: msg.x, y: msg.y });
       case 'marker': return session?.action(uid, { type: 'marker', x: msg.x, y: msg.y });
       case 'barricade': return session?.action(uid, { type: 'barricade', x: msg.x, y: msg.y });
+      case 'rune': return session?.action(uid, { type: 'rune', x: msg.x, y: msg.y });
       case 'chat': {
         const text = QUICK_CHAT[msg.i | 0];
         if (!text) return;
@@ -206,6 +209,7 @@ export class Hub {
       }
       case 'queue:leave': return this.matchmaker.leave(uid);
       case 'me:look': return err(await this.setLook(uid, msg));
+      case 'me:runes': return err(await this.setRunes(uid, msg));
       case 'online:list': return reply({ t: 'online', list: this.onlineList(uid) });
     }
   }
@@ -227,7 +231,12 @@ export class Hub {
     const byId = new Map(users.map((u) => [u._id, u]));
     const parts = ids.filter((id) => byId.has(id)).map((id) => {
       const u = byId.get(id);
-      return { id, kind: this.personas.isPersona(id) ? 'persona' : 'human', name: u.name, color: u.color, face: u.face || defaultFace(id), rating: u.rating, games: u.games };
+      const persona = this.personas.isPersona(id);
+      const level = levelOf(u.xp);
+      return {
+        id, kind: persona ? 'persona' : 'human', name: u.name, color: u.color, face: u.face || defaultFace(id), rating: u.rating, games: u.games,
+        xp: u.xp || 0, level, runes: persona ? this.personas.runesFor(id) : validRunes(u.runes, level),
+      };
     });
     const colors = this.gameColors(parts);
     for (const p of parts) p.color = colors.get(p.id);
@@ -248,9 +257,26 @@ export class Hub {
     const e = this.presence.get(uid);
     if (e) Object.assign(e.user, { color, face });
     const user = e?.user || (await this.repos.users.byId(uid));
-    this.sendTo(uid, { t: 'me', user: publicUser(user) });
+    this.sendTo(uid, { t: 'me', user: privateUser(user) });
     const lobby = this.lobbies.lobbyOf(uid);
     if (lobby) this.lobbies.broadcast(lobby);
+  }
+
+  // msg: { hider, seeker } rune keys. Locked or unknown runes are refused.
+  async setRunes(uid, { hider, seeker }) {
+    if (this.personas.isPersona(uid)) return;
+    const user = this.presence.get(uid)?.user || (await this.repos.users.byId(uid));
+    if (!user) return;
+    const level = levelOf(user.xp);
+    for (const [side, k] of [['hider', hider], ['seeker', seeker]]) {
+      if (RUNES[k]?.side !== side) return { error: 'Unknown rune' };
+      if (!runeUnlocked(k, level)) return { error: `${RUNES[k].name} unlocks at level ${RUNES[k].level}` };
+    }
+    const runes = { hider, seeker };
+    await this.repos.users.update(uid, { runes });
+    const e = this.presence.get(uid);
+    if (e) e.user.runes = runes;
+    this.sendTo(uid, { t: 'me', user: privateUser({ ...user, runes }) });
   }
 
   launch(session) {
