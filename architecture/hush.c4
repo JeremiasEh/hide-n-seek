@@ -44,7 +44,7 @@ model {
       appShell -> gameView 'starts and ends matches, passes on server messages'
       appShell -> connection 'sends commands, receives lobby, queue and match messages'
       appShell -> faces 'draws avatars and the look picker'
-      appShell -> audio 'unlocks sound on the first click'
+      appShell -> audio 'unlocks sound when a player queues or starts a match'
       appShell -> sharedRules 'reads items, runes, levels and rule numbers for the Guide and dialogs'
       gameView -> connection 'sends inputs and actions'
       gameView -> renderer 'has each frame drawn'
