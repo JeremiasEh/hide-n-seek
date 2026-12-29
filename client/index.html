@@ -178,6 +178,15 @@
     </div>
   </div>
 
+  <div id="onboarding" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="onboarding-title" aria-describedby="onboarding-text" tabindex="-1">
+    <div class="card onboarding">
+      <div class="guide-head"><h2 id="onboarding-title">How HUSH works</h2><button class="ghost" id="onboarding-skip">Skip</button></div>
+      <canvas id="onboarding-scene" width="960" height="540" aria-hidden="true"></canvas>
+      <div class="onboarding-step" aria-live="polite"><h3 id="onboarding-name"></h3><p id="onboarding-text"></p></div>
+      <div class="onboarding-nav"><button id="onboarding-back">Back</button><span class="mute" id="onboarding-pos"></span><button class="primary" id="onboarding-next">Next</button></div>
+    </div>
+  </div>
+
   <div id="toasts"></div>
   <div id="conn" class="conn hidden">Reconnecting…</div>
   <div id="version" class="version"></div>

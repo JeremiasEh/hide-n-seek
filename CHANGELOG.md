@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- **Onboarding:** the first visit starts with a short animated walkthrough on top of the login screen: hiding and flashlights, noise, heartbeat, tools and how to win. It shows once per browser and can be skipped. Players who are logged in already don't see it.
+- Fix: invite links (`/?join=CODE`) join the lobby again. The join was sent before the connection was ready and got lost.
+
 ## 0.3.0
 - **Runes:** every player picks one hider rune and one seeker rune (🔮 *Runes* next to your name or in the lobby). The hider rune works while you hide, the seeker rune while you seek, also as a Shade. Every rune gives something and costs something. Passive runes always work, active runes use `F` with a cooldown. There are 25 runes (13 hider, 12 seeker), all listed in the Guide and in `docs/runes.md`.
 - **Levels (1–24):** ranked matches give XP (55 for finishing, up to 45 for how well you did, 25 for a win, nothing for leaving). Every level up unlocks the next rune, alternating hider and seeker. Each level takes longer, about 900 ranked games to reach level 24.
