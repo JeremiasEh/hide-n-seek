@@ -1,0 +1,12 @@
+// The C4 model's kinds of elements: https://c4model.com
+specification {
+  element person {
+    style { shape person }
+  }
+  element softwareSystem
+  element container
+  element component
+  element database {
+    style { shape storage }
+  }
+}

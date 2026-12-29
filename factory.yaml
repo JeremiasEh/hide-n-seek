@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/JeremiasEh/nightmill/main/schemas/factory.schema.json
+# How nightmill works on this repository. Changes take effect once merged.
+version: 1
+# The company's models (Admin → Models). Your own: models: { default: <provider>/<model> }
+risk:
+  assess: { model: fast } # rates each change: low, medium or high
+  autoApprove: medium # high risk always waits for a human
+  autoMerge: true # once the checks of the pull request have passed
+stages:
+  story: # a human reads the story before anything is built
+    agent: developer
+    prompt: repo://.nightmill/story.md
+    delivers: docs/stories/<ticket>.md
+    questions: true # asks if the ticket leaves a decision open
+    autoApprove: false
+  architecture: # a human approves the change to the model before it is built
+    agent: developer
+    prompt: repo://.nightmill/architecture.md
+    delivers: [architecture/, docs/adr/<ticket>.md] # the LikeC4 model, and a decision record
+    autoApprove: false
+  implementation: { agent: developer, gate: review }
+tasks:
+  readiness: # Admin → Projects makes tickets of what the readiness check finds missing
+    agent: developer
+    on: { readiness: true }
+    gate: review
