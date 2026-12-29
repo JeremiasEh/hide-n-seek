@@ -1,0 +1,16 @@
+views {
+  view index {
+    title 'HUSH and its players'
+    include *
+  }
+
+  view hush of hush {
+    title 'HUSH: containers'
+    include *
+  }
+
+  view webClient of hush.webClient {
+    title 'Web client: components'
+    include *
+  }
+}
