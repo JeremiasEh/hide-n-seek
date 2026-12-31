@@ -1,0 +1,98 @@
+// HUSH as the code shows it. The web client is modelled in components; the game server is one
+// container until a ticket touches its inside. Deployment is described in docs/deploy.md.
+model {
+  player = person 'Player' {
+    description 'Plays HUSH in a browser, alone in ranked matches or with friends in lobbies.'
+  }
+
+  hush = softwareSystem 'HUSH' {
+    description 'Hide-and-seek party game for 6-16 players: hide in the dark, every step makes noise.'
+
+    webClient = container 'Web client' {
+      technology 'Vanilla JavaScript ES modules, CSS, Canvas 2D; no build step'
+      description 'Single page in the browser: login, home, lobbies and the match itself. Files: client/ and shared/.'
+
+      appShell = component 'App shell' {
+        technology 'JavaScript, HTML'
+        description 'Boots the page and switches between login, home, lobby and match. Holds the session and the invite code of a /?join=CODE link, and owns the look, runes and Guide dialogs. Joins the invited lobby once the server has welcomed the session. Files: client/index.html, client/main.js.'
+      }
+      onboarding = component 'Onboarding' {
+        technology 'JavaScript, Canvas 2D'
+        description 'Modal walkthrough of the game in five steps, each a short text next to its own looping animation, or a still picture with reduced motion. Decides if this browser has seen it. Works without a session or the server. File: client/onboarding.js; its dialog is in client/index.html.'
+      }
+      gameView = component 'Game view' {
+        technology 'JavaScript'
+        description 'Runs one match on screen: input, movement prediction, HUD and item help. File: client/game.js.'
+      }
+      renderer = component 'Renderer' {
+        technology 'Canvas 2D'
+        description 'Draws a match from the map and the server snapshots: tiles, light, fog of war, players, ripples. File: client/render.js.'
+      }
+      faces = component 'Faces' {
+        technology 'Canvas 2D'
+        description 'Draws the avatars: a color and one of 16 faces. File: client/faces.js.'
+      }
+      audio = component 'Sound effects' {
+        technology 'WebAudio'
+        description 'Synthesized sound cues, without audio files. File: client/audio.js.'
+      }
+      connection = component 'Connection' {
+        technology 'WebSocket'
+        description 'Live connection to the server. Reconnects by itself; messages sent while it is not open are dropped. File: client/net.js.'
+      }
+      sharedRules = component 'Shared rules' {
+        technology 'JavaScript'
+        description 'Rule numbers, items, runes, levels, looks, map model and movement. The game server runs the same code. Folder: shared/.'
+      }
+
+      appShell -> onboarding 'offers it once at page load, telling whether a session token was stored'
+      appShell -> gameView 'starts and ends matches, passes on server messages'
+      appShell -> connection 'sends commands, receives lobby, queue and match messages'
+      appShell -> faces 'draws avatars and the look picker'
+      appShell -> audio 'unlocks sound when a player queues or starts a match'
+      appShell -> sharedRules 'reads items, runes, levels and rule numbers for the Guide and dialogs'
+      onboarding -> faces 'draws the hiders and seekers of its animations'
+      onboarding -> sharedRules 'reads the rule numbers and items it explains'
+      gameView -> connection 'sends inputs and actions'
+      gameView -> renderer 'has each frame drawn'
+      gameView -> faces 'draws avatars on the scoreboard'
+      gameView -> audio 'plays sound cues'
+      gameView -> sharedRules 'predicts movement, reads items and runes'
+      renderer -> faces 'draws players'
+      renderer -> sharedRules 'reads vision ranges and items'
+      faces -> sharedRules 'reads the list of faces'
+    }
+
+    browserStorage = database 'Browser storage' {
+      technology 'localStorage'
+      description 'What this browser remembers: hush_token (session token), hush_seen_items (items already explained), hush_onboarding_done (onboarding closed, or not needed). Can be blocked by the browser; the client then works without it.'
+    }
+
+    gameServer = container 'Game server' {
+      technology 'Node.js, HTTP, WebSocket (ws)'
+      description 'Serves the web client and runs everything authoritative: accounts, lobbies, matchmaking, matches, ratings, AI players with their training, and the owner-only admin dashboard. Folders: server/, ai/, admin/.'
+    }
+
+    gameDatabase = database 'Game database' {
+      technology 'MongoDB'
+      description 'Accounts, sessions, matches, snapshots, saved games, AI players and their models.'
+    }
+
+    webClient.appShell -> browserStorage 'reads, stores and removes the session token'
+    webClient.onboarding -> browserStorage 'reads and stores that the onboarding is done'
+    webClient.gameView -> browserStorage 'reads and stores which items were explained'
+    webClient.appShell -> gameServer 'registers, logs in, reads profile, leaderboard, saved games and maps' {
+      technology 'JSON over HTTPS'
+    }
+    webClient.connection -> gameServer 'exchanges lobby, queue and match messages' {
+      technology 'JSON over WebSocket'
+    }
+    gameServer -> gameDatabase 'reads and writes accounts, matches and AI models' {
+      technology 'MongoDB driver'
+    }
+  }
+
+  player -> hush.webClient.appShell 'logs in, sets up lobbies, queues for matches'
+  player -> hush.webClient.onboarding 'learns the game idea on the first visit'
+  player -> hush.webClient.gameView 'plays matches with keyboard and mouse'
+}

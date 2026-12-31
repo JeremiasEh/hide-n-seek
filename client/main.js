@@ -5,6 +5,7 @@ import { QUICK_CHAT, COLORS, ITEMS, PAD_RESPAWN, BARRICADE, CATCH_REWARD } from 
 import { RUNES, runesFor, runeUnlocked, validRunes } from '/shared/runes.js';
 import { MAX_LEVEL } from '/shared/levels.js';
 import { sfx } from './audio.js';
+import { startOnboarding } from './onboarding.js';
 import { avatarHTML, avatarURL, drawAvatar, FACES, FACE_LABELS } from './faces.js';
 
 const $ = (id) => document.getElementById(id);
@@ -102,11 +103,6 @@ async function goHome() {
   show('home');
   renderMe();
   refreshHome();
-  if (state.joinCode) {
-    net.send({ t: 'lobby:join', code: state.joinCode });
-    state.joinCode = null;
-    history.replaceState(null, '', '/');
-  }
 }
 
 async function refreshHome() {
@@ -535,6 +531,12 @@ net.on('game:aborted', () => { toast('The game was closed'); leaveGameView(); })
 net.on('welcome', (m) => {
   state.user = m.user;
   if (state.screen === 'auth') goHome();
+  // An invite link waits for the welcome: the server ignores a join before it, and the socket drops it while connecting.
+  if (state.joinCode) {
+    net.send({ t: 'lobby:join', code: state.joinCode });
+    state.joinCode = null;
+    history.replaceState(null, '', '/');
+  }
 });
 net.on('lobby:state', (m) => {
   if (state.game && m.inGame) { state.lobby = m; return; }
@@ -565,6 +567,7 @@ net.on('error', (m) => {
 net.onStatus = (ok) => $('conn').classList.toggle('hidden', ok || !state.token);
 
 // ---------------- boot ----------------
+startOnboarding({ returning: !!state.token, behind: $('screen-auth'), onClose: () => $('auth-name').focus() });
 (async () => {
   if (state.token) {
     try {

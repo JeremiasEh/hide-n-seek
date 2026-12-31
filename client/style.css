@@ -156,6 +156,15 @@ td.num, th.num { text-align: right; }
 .g-keys { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px; font-size: 14px; }
 kbd { display: inline-block; min-width: 1.6em; text-align: center; border: 1px solid #4a536a; border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; font: 12px/1.6 ui-monospace, monospace; margin-right: 2px; background: var(--panel2); }
 
+/* onboarding */
+#onboarding { outline: none; }
+.onboarding { width: min(520px, 100%); display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.onboarding canvas { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 10px; }
+.onboarding h3 { margin: 0 0 4px; font-size: 18px; }
+.onboarding p { margin: 0; min-height: 4.4em; }
+.onboarding-nav { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.onboarding-nav button { min-width: 100px; }
+
 /* ranked as a group */
 .queue-banner { display: flex; align-items: center; gap: 10px; }
 .queue-banner .spinner { width: 16px; height: 16px; flex: none; }
