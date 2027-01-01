@@ -24,3 +24,7 @@ tasks:
     agent: developer
     on: { readiness: true }
     gate: review
+  follow-up: # agents propose what they noticed but left alone; a person starts it
+    agent: developer
+    on: { followUps: true }
+    gate: review
